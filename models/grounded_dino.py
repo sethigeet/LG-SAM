@@ -7,23 +7,22 @@ import torch
 from PIL import Image
 from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor
 
+MODEL_ID = "IDEA-Research/grounding-dino-base"
+
 
 class GroundedDINODetector:
     """Wrapper for Grounded DINO object detection model."""
 
     def __init__(
         self,
-        model_id: str = "IDEA-Research/grounding-dino-base",
-        device: Optional[str] = None,
+        device: Optional[torch.device | str] = None,
     ):
         """
         Initialize Grounded DINO detector.
 
         Args:
-            model_id: HuggingFace model identifier
             device: Device to run on ('cuda', 'cpu', or None for auto-detection)
         """
-        self.model_id = model_id
         self.device = (
             device if device else ("cuda" if torch.cuda.is_available() else "cpu")
         )
@@ -34,9 +33,9 @@ class GroundedDINODetector:
         if self._loaded:
             return
 
-        print(f"Loading Grounded DINO model from {self.model_id}...")
-        self.processor = AutoProcessor.from_pretrained(self.model_id)
-        self.model = AutoModelForZeroShotObjectDetection.from_pretrained(self.model_id)
+        print("Loading Grounded DINO model...")
+        self.processor = AutoProcessor.from_pretrained(MODEL_ID)
+        self.model = AutoModelForZeroShotObjectDetection.from_pretrained(MODEL_ID)
         self.model = self.model.to(self.device)
         self.model.eval()
         self._loaded = True
@@ -93,7 +92,7 @@ class GroundedDINODetector:
         formatted_text = self._prepare_text(text_prompt)
 
         # Process inputs
-        inputs = self.processor(images=image, text=formatted_text, return_tensors="pt")
+        inputs = self.processor(images=image, text=formatted_text, return_tensors="pt")  # type: ignore[reportCallIssue]
         inputs = {k: v.to(self.device) for k, v in inputs.items()}
 
         # Run inference
@@ -101,7 +100,7 @@ class GroundedDINODetector:
             outputs = self.model(**inputs)
 
         # Post-process results
-        results = self.processor.post_process_grounded_object_detection(
+        results = self.processor.post_process_grounded_object_detection(  # type: ignore[reportCallIssue]
             outputs,
             inputs["input_ids"],
             threshold=box_threshold,
@@ -118,34 +117,3 @@ class GroundedDINODetector:
             return boxes, scores, labels
         else:
             return [], [], []
-
-    def detect_batch(
-        self,
-        images: List[Union[Image.Image, np.ndarray]],
-        text_prompt: str,
-        box_threshold: float = 0.4,
-        text_threshold: float = 0.3,
-    ) -> List[Tuple[List[List[float]], List[float], List[str]]]:
-        """
-        Detect objects in a batch of images.
-
-        Args:
-            images: List of PIL Images or numpy arrays
-            text_prompt: Text description of objects to detect
-            box_threshold: Confidence threshold for bounding boxes
-            text_threshold: Confidence threshold for text matching
-
-        Returns:
-            List of tuples, each containing (bounding_boxes, scores, labels) for each image
-        """
-        if not self._loaded:
-            self.load()
-
-        results = []
-        for image in images:
-            boxes, scores, labels = self.detect(
-                image, text_prompt, box_threshold, text_threshold
-            )
-            results.append((boxes, scores, labels))
-
-        return results

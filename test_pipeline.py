@@ -12,7 +12,7 @@ from PIL import Image
 from shapely.geometry import Polygon
 from tqdm import tqdm
 
-from pipeline import DetectionPipeline
+from pipelines.dino_sam3 import DINOSAM3Pipeline
 
 
 def oriented_bbox_to_corners(
@@ -238,7 +238,7 @@ def process_annotation_batch(
         device = "cpu"
 
     # Initialize pipeline for this GPU (load once for the batch)
-    pipeline = DetectionPipeline(device=device)
+    pipeline = DINOSAM3Pipeline(device=device)
     pipeline.load_models()
 
     results = []
@@ -533,13 +533,13 @@ if __name__ == "__main__":
     parser.add_argument(
         "--box_threshold",
         type=float,
-        default=0.4,
+        default=0.1,
         help="Confidence threshold for bounding boxes",
     )
     parser.add_argument(
         "--text_threshold",
         type=float,
-        default=0.3,
+        default=0.1,
         help="Confidence threshold for text matching",
     )
     parser.add_argument(

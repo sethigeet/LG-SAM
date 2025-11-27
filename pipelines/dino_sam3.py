@@ -12,27 +12,23 @@ from utils.bbox_utils import mask_to_oriented_bbox
 from utils.image_utils import load_image
 
 
-class DetectionPipeline:
+class DINOSAM3Pipeline:
     """Complete pipeline for object detection and oriented bounding box calculation."""
 
     def __init__(
         self,
-        grounded_dino_model_id: str = "IDEA-Research/grounding-dino-base",
-        device: Optional[str] = None,
+        device: Optional[torch.device | str] = None,
     ):
         """
         Initialize the detection pipeline.
 
         Args:
-            grounded_dino_model_id: HuggingFace model ID for Grounded DINO
             device: Device to run on ('cuda', 'cpu', or None for auto-detection)
         """
         self.device = (
             device if device else ("cuda" if torch.cuda.is_available() else "cpu")
         )
-        self.grounded_dino = GroundedDINODetector(
-            model_id=grounded_dino_model_id, device=self.device
-        )
+        self.grounded_dino = GroundedDINODetector(device=self.device)
         self.sam3 = SAM3Segmenter(device=self.device)
         self._models_loaded = False
 
@@ -171,56 +167,3 @@ class DetectionPipeline:
         """
         results = self.process_image(image, text_prompt, box_threshold, text_threshold)
         return [result["oriented_bbox"] for result in results]
-
-
-# Convenience functions for direct usage
-def process_image(
-    image: Union[str, Image.Image, np.ndarray],
-    text_prompt: str,
-    box_threshold: float = 0.4,
-    text_threshold: float = 0.3,
-    model_id: str = "IDEA-Research/grounding-dino-base",
-    device: Optional[str] = None,
-) -> List[Dict]:
-    """
-    Process a single image and return oriented bounding boxes.
-
-    Args:
-        image: Image input (file path, PIL Image, or numpy array)
-        text_prompt: Text description of objects to detect
-        box_threshold: Confidence threshold for Grounded DINO bounding boxes
-        text_threshold: Confidence threshold for Grounded DINO text matching
-        model_id: HuggingFace model ID for Grounded DINO
-        device: Device to run on ('cuda', 'cpu', or None for auto-detection)
-
-    Returns:
-        List of detection results (same format as DetectionPipeline.process_image)
-    """
-    pipeline = DetectionPipeline(grounded_dino_model_id=model_id, device=device)
-    return pipeline.process_image(image, text_prompt, box_threshold, text_threshold)
-
-
-def process_batch(
-    images: List[Union[str, Image.Image, np.ndarray]],
-    text_prompt: str,
-    box_threshold: float = 0.4,
-    text_threshold: float = 0.3,
-    model_id: str = "IDEA-Research/grounding-dino-base",
-    device: Optional[str] = None,
-) -> List[List[Dict]]:
-    """
-    Process a batch of images and return oriented bounding boxes.
-
-    Args:
-        images: List of image inputs (file paths, PIL Images, or numpy arrays)
-        text_prompt: Text description of objects to detect
-        box_threshold: Confidence threshold for Grounded DINO bounding boxes
-        text_threshold: Confidence threshold for Grounded DINO text matching
-        model_id: HuggingFace model ID for Grounded DINO
-        device: Device to run on ('cuda', 'cpu', or None for auto-detection)
-
-    Returns:
-        List of lists, where each inner list contains detection results for one image
-    """
-    pipeline = DetectionPipeline(grounded_dino_model_id=model_id, device=device)
-    return pipeline.process_batch(images, text_prompt, box_threshold, text_threshold)

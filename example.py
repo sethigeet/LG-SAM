@@ -1,17 +1,17 @@
 import cv2
 import numpy as np
 
-from pipeline import DetectionPipeline
+from pipelines.florence2_sam3 import Florence2SAM3Pipeline
 
-image_path = "samples/tennis-court.jpg"
-text_prompt = "center tennis court."
+image_path = "samples/baseball.jpg"
+text_prompt = "swimming pool"
 
-pipeline = DetectionPipeline()
+pipeline = Florence2SAM3Pipeline()
 results = pipeline.process_image(
     image=image_path,
     text_prompt=text_prompt,
-    box_threshold=0.3,
-    text_threshold=0.3,
+    # box_threshold=0.4,
+    # text_threshold=0.3,
 )
 
 print(f"\nFound {len(results)} objects:")
@@ -52,13 +52,13 @@ for i, result in enumerate(results):
     # alpha (image transparency), beta (mask transparency), gamma (constant added to result)
     overlay = cv2.addWeighted(image, 0.7, colored_mask, 0.3, 0)
 
-    # x1, y1, x2, y2 = result["initial_bbox"]
-    # cv2.rectangle(overlay, (int(x1), int(y1)), (int(x2), int(y2)), (0, 0, 255), 2)
+    x1, y1, x2, y2 = result["initial_bbox"]
+    cv2.rectangle(overlay, (int(x1), int(y1)), (int(x2), int(y2)), (0, 0, 255), 2)
 
     center_x, center_y, width, height, angle = result["oriented_bbox"]
     rotated_rect = ((center_x, center_y), (width, height), angle)
     box_points = cv2.boxPoints(rotated_rect)
     box_points = np.int32(box_points)  # Convert to integer coordinates
-    cv2.drawContours(overlay, [box_points], 0, (0, 0, 255), 2)
+    cv2.drawContours(overlay, [box_points], 0, (0, 255, 0), 2)
 
     cv2.imwrite(f"result_{i}.png", overlay)

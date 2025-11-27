@@ -16,7 +16,7 @@ from sam3.model_builder import build_sam3_image_model
 class SAM3Segmenter:
     """Wrapper for SAM 3 segmentation model."""
 
-    def __init__(self, device: Optional[str] = None):
+    def __init__(self, device: Optional[torch.device | str] = None):
         """
         Initialize SAM 3 segmenter.
 
@@ -131,28 +131,3 @@ class SAM3Segmenter:
                 masks.append(np.zeros((h, w), dtype=np.uint8))
 
         return masks
-
-    def segment_batch(
-        self,
-        images: List[Union[Image.Image, np.ndarray]],
-        bboxes_list: List[List[List[float]]],
-    ) -> List[List[np.ndarray]]:
-        """
-        Generate segmentation masks for a batch of images.
-
-        Args:
-            images: List of PIL Images or numpy arrays
-            bboxes_list: List of lists, where each inner list contains bboxes for one image
-
-        Returns:
-            List of lists, where each inner list contains masks for one image
-        """
-        if not self._loaded:
-            self.load()
-
-        results = []
-        for image, bboxes in zip(images, bboxes_list):
-            masks = self.segment(image, bboxes)
-            results.append(masks)
-
-        return results
