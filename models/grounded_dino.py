@@ -1,5 +1,3 @@
-"""Grounded DINO detector using transformers library."""
-
 from typing import List, Optional, Tuple, Union
 
 import numpy as np
@@ -11,8 +9,6 @@ MODEL_ID = "IDEA-Research/grounding-dino-base"
 
 
 class GroundedDINODetector:
-    """Wrapper for Grounded DINO object detection model."""
-
     def __init__(
         self,
         device: Optional[torch.device | str] = None,
@@ -63,7 +59,7 @@ class GroundedDINODetector:
         text_prompt: str,
         box_threshold: float = 0.4,
         text_threshold: float = 0.3,
-    ) -> Tuple[List[List[float]], List[float], List[str]]:
+    ) -> Tuple[List[List[float]], List[float]]:
         """
         Detect objects in an image using text prompt.
 
@@ -74,10 +70,9 @@ class GroundedDINODetector:
             text_threshold: Confidence threshold for text matching
 
         Returns:
-            Tuple of (bounding_boxes, scores, labels)
+            Tuple of (bounding_boxes, scores)
             - bounding_boxes: List of [x1, y1, x2, y2] in pixel coordinates
             - scores: List of confidence scores
-            - labels: List of detected labels
         """
         if not self._loaded:
             self.load()
@@ -112,8 +107,8 @@ class GroundedDINODetector:
         if len(results) > 0 and len(results[0]["boxes"]) > 0:
             boxes = results[0]["boxes"].tolist()
             scores = results[0]["scores"].tolist()
-            labels = results[0]["text_labels"]
+            # labels = results[0]["text_labels"]
 
-            return boxes, scores, labels
+            return boxes, scores
         else:
-            return [], [], []
+            return [], []

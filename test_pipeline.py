@@ -12,7 +12,7 @@ from PIL import Image
 from shapely.geometry import Polygon
 from tqdm import tqdm
 
-from pipelines.dino_sam3 import DINOSAM3Pipeline
+from pipelines.florence2_sam3 import Florence2SAM3Pipeline
 
 
 def oriented_bbox_to_corners(
@@ -238,7 +238,7 @@ def process_annotation_batch(
         device = "cpu"
 
     # Initialize pipeline for this GPU (load once for the batch)
-    pipeline = DINOSAM3Pipeline(device=device)
+    pipeline = Florence2SAM3Pipeline(device=device)
     pipeline.load_models()
 
     results = []
@@ -299,7 +299,8 @@ def process_annotation_batch(
             # Run pipeline with this object's referring sentence
             try:
                 detection_results = pipeline.process_image(
-                    image, referring_sentence, box_threshold, text_threshold
+                    image,
+                    referring_sentence,  # box_threshold, text_threshold
                 )
                 if not detection_results:
                     continue

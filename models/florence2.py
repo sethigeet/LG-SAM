@@ -1,5 +1,3 @@
-"""Florence-2 detector using transformers library."""
-
 from typing import List, Optional, Tuple, Union
 
 import numpy as np
@@ -11,18 +9,6 @@ MODEL_ID = "florence-community/Florence-2-large-ft"
 
 
 class Florence2Detector:
-    """Wrapper for Florence-2 object detection model."""
-
-    # Task prompts for Florence-2
-    TASK_PROMPTS = {
-        "object_detection": "<OD>",
-        "open_vocabulary_detection": "<OPEN_VOCABULARY_DETECTION>",
-        "dense_region_caption": "<DENSE_REGION_CAPTION>",
-        "region_proposal": "<REGION_PROPOSAL>",
-        "phrase_grounding": "<CAPTION_TO_PHRASE_GROUNDING>",
-        "referring_expression_segmentation": "<REFERRING_EXPRESSION_SEGMENTATION>",
-    }
-
     def __init__(
         self,
         device: Optional[torch.device | str] = None,
@@ -112,22 +98,18 @@ class Florence2Detector:
         self,
         image: Union[Image.Image, np.ndarray],
         text_prompt: Optional[str] = None,
-        task: str = "open_vocabulary_detection",
-    ) -> Tuple[List[List[float]], List[float], List[str]]:
+    ) -> Tuple[List[List[float]], List[float]]:
         """
         Detect objects in an image using text prompt.
 
         Args:
             image: PIL Image or numpy array
             text_prompt: Text description of objects to detect (required for open_vocabulary_detection)
-            task: Task type - "open_vocabulary_detection" or "object_detection"
-            box_threshold: Not used for Florence-2 (kept for API compatibility)
 
         Returns:
-            Tuple of (bounding_boxes, scores, labels)
+            Tuple of (bounding_boxes, scores)
             - bounding_boxes: List of [x1, y1, x2, y2] in pixel coordinates
             - scores: List of confidence scores (default 1.0 for Florence-2)
-            - labels: List of detected labels
         """
         if not self._loaded:
             self.load()
@@ -139,36 +121,16 @@ class Florence2Detector:
             image = Image.open(image).convert("RGB")
 
         # Get task prompt
-        task_prompt = self.TASK_PROMPTS.get(
-            task, self.TASK_PROMPTS["open_vocabulary_detection"]
-        )
+        task_prompt = "<OPEN_VOCABULARY_DETECTION>"
 
         # Run Florence-2
-        if task == "object_detection":
-            # Object detection doesn't need text input
-            results = self._run_florence2(task_prompt, None, image)
-            bboxes = results[task_prompt]["bboxes"]
-            labels = results[task_prompt]["labels"]
-        elif task == "open_vocabulary_detection":
-            # Open vocabulary detection needs text input
-            if not text_prompt:
-                raise ValueError(
-                    "text_prompt is required for open_vocabulary_detection task"
-                )
-            results = self._run_florence2(task_prompt, text_prompt, image)
-            bboxes = results[task_prompt]["bboxes"]
-            labels = results[task_prompt]["bboxes_labels"]
-        else:
-            raise ValueError(f"Unsupported task: {task}")
+        results = self._run_florence2(task_prompt, text_prompt, image)
+        bboxes = results[task_prompt]["bboxes"]
+        # labels = results[task_prompt]["bboxes_labels"]
 
-        # Convert bboxes to list format and ensure proper format
-        if len(bboxes) == 0:
-            return [], [], []
-
-        # Florence-2 returns bboxes as list of [x1, y1, x2, y2]
         boxes = [[float(b) for b in bbox] for bbox in bboxes]
 
         # Florence-2 doesn't provide scores, so we use default scores
         scores = [1.0] * len(boxes)
 
-        return boxes, scores, labels
+        return boxes, scores

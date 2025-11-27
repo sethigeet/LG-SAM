@@ -1,12 +1,14 @@
 import cv2
 import numpy as np
 
-from pipelines.florence2_sam3 import Florence2SAM3Pipeline
+from pipelines.remotesam_sam3 import RemoteSAMSAM3Pipeline
 
 image_path = "samples/baseball.jpg"
 text_prompt = "swimming pool"
 
-pipeline = Florence2SAM3Pipeline()
+pipeline = RemoteSAMSAM3Pipeline(
+    checkpoint_path="../RemoteSAM/checkpoints/remotesamv1.pth"
+)
 results = pipeline.process_image(
     image=image_path,
     text_prompt=text_prompt,
