@@ -1,6 +1,6 @@
 """Bounding box utilities for oriented bounding box calculation."""
 
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -49,48 +49,74 @@ def mask_to_bbox(mask: np.ndarray) -> List[Tuple[float, float, float, float]]:
 
 def mask_to_oriented_bbox(
     mask: np.ndarray,
+    confidence_map: Optional[np.ndarray] = None,
+    conf_threshold: float = 0.5,
+    min_component_area: int = 10,
+    connectivity: int = 8,
 ) -> List[Tuple[float, float, float, float, float]]:
     """
     Convert a binary segmentation mask to oriented bounding boxes.
 
     Args:
-        mask: Binary segmentation mask as numpy array (H, W) with values 0 or 1/255
+        mask: Binary segmentation mask as numpy array (H, W)
+        confidence_map: Optional confidence map aligned with the mask. When provided,
+            clustering operates on this map instead of the raw mask values.
+        conf_threshold: Confidence threshold (0-1) used to decide which pixels belong
+            to a cluster.
+        min_component_area: Minimum pixel area for a connected component to be
+            considered valid.
+        connectivity: Pixel connectivity (4 or 8) passed to OpenCV when clustering.
 
     Returns:
         List of oriented bounding boxes, each as (center_x, center_y, width, height, angle_degrees)
         Returns empty list if no contours found
     """
-    # Ensure mask is uint8 and binary (0 or 255)
-    if mask.dtype != np.uint8:
-        if mask.max() <= 1.0:
-            mask = (mask * 255).astype(np.uint8)
-        else:
-            mask = mask.astype(np.uint8)
+    if mask is None or mask.size == 0:
+        return []
 
-    # Ensure binary mask (0 or 255) for cv2.findContours
-    mask = (mask > 0).astype(np.uint8) * 255
+    confidence_source = confidence_map if confidence_map is not None else mask
 
-    # Find contours
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    # Normalize confidence source to [0, 1]
+    confidence = confidence_source.astype(np.float32)
+    max_val = confidence.max()
+    if max_val > 0:
+        if max_val > 1.0:
+            confidence = confidence / 255.0
+    else:
+        return []
+
+    confidence = np.clip(confidence, 0.0, 1.0)
+
+    # Threshold to keep only the confident pixels and convert to uint8 mask
+    clustered_mask = (confidence >= conf_threshold).astype(np.uint8)
+    if clustered_mask.max() == 0:
+        return []
+
+    num_components, labels, stats, _ = cv2.connectedComponentsWithStats(
+        clustered_mask, connectivity=connectivity
+    )
 
     oriented_bboxes = []
 
-    for contour in contours:
-        # Skip very small contours
+    for component_idx in range(1, num_components):
+        area = stats[component_idx, cv2.CC_STAT_AREA]
+        if area < min_component_area:
+            continue
+
+        component_mask = np.where(labels == component_idx, 255, 0).astype(np.uint8)
+
+        contours, _ = cv2.findContours(
+            component_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+        )
+        if not contours:
+            continue
+
+        contour = max(contours, key=cv2.contourArea)
         if len(contour) < 5:
             continue
 
-        # Get minimum area rectangle
         rect = cv2.minAreaRect(contour)
-
-        # rect format: ((center_x, center_y), (width, height), angle)
-        # Note: angle is in degrees, and width/height might be swapped
         center, (w, h), angle = rect
-
-        # Normalize angle to [-90, 0] range (OpenCV convention)
-        # We'll keep it as is for now, but note that width/height might be swapped
-        # when angle is not 0
-
         oriented_bboxes.append((center[0], center[1], w, h, angle))
 
     return oriented_bboxes

@@ -71,6 +71,7 @@ class BasePipeline(ABC):
         self,
         bboxes: List[List[float]],
         masks: List[np.ndarray],
+        confidence_maps: Optional[List[np.ndarray]] = None,
     ) -> List[Tuple[float, float, float, float, float]]:
         """
         Calculate oriented bounding boxes from masks.
@@ -78,14 +79,19 @@ class BasePipeline(ABC):
         Args:
             bboxes: List of initial bounding boxes [x1, y1, x2, y2]
             masks: List of binary segmentation masks
+            confidence_maps: Optional list of per-pixel confidence maps aligned with masks
 
         Returns:
             List of oriented bounding boxes, each as (center_x, center_y, width, height, angle_degrees)
         """
         oriented_bboxes_list = []
-        for bbox, mask in zip(bboxes, masks):
+        for idx, (bbox, mask) in enumerate(zip(bboxes, masks)):
+            confidence_map = None
+            if confidence_maps is not None and idx < len(confidence_maps):
+                confidence_map = confidence_maps[idx]
+
             # Calculate oriented bbox from mask
-            oriented_bboxes = mask_to_oriented_bbox(mask)
+            oriented_bboxes = mask_to_oriented_bbox(mask, confidence_map=confidence_map)
 
             # Use the first (largest) oriented bbox if multiple found
             if len(oriented_bboxes) > 0:
@@ -109,6 +115,7 @@ class BasePipeline(ABC):
         masks: List[np.ndarray],
         scores: List[float],
         oriented_bboxes: List[Tuple[float, float, float, float, float]],
+        confidence_maps: Optional[List[np.ndarray]] = None,
     ) -> List[Dict]:
         """
         Create result dictionaries from detection outputs.
@@ -118,6 +125,7 @@ class BasePipeline(ABC):
             masks: List of binary segmentation masks
             scores: List of confidence scores
             oriented_bboxes: List of oriented bounding boxes
+            confidence_maps: Optional list of per-pixel confidence maps
 
         Returns:
             List of dictionaries, each containing:
@@ -125,19 +133,22 @@ class BasePipeline(ABC):
             - 'mask': Binary segmentation mask as numpy array
             - 'oriented_bbox': (center_x, center_y, width, height, angle_degrees)
             - 'score': Confidence score
+            Optionally includes:
+            - 'confidence_map': Per-pixel confidence aligned with the mask
         """
         results = []
-        for bbox, mask, score, oriented_bbox in zip(
-            bboxes, masks, scores, oriented_bboxes
+        for idx, (bbox, mask, score, oriented_bbox) in enumerate(
+            zip(bboxes, masks, scores, oriented_bboxes)
         ):
-            results.append(
-                {
-                    "initial_bbox": bbox,
-                    "mask": mask,
-                    "oriented_bbox": oriented_bbox,
-                    "score": score,
-                }
-            )
+            result = {
+                "initial_bbox": bbox,
+                "mask": mask,
+                "oriented_bbox": oriented_bbox,
+                "score": score,
+            }
+            if confidence_maps is not None and idx < len(confidence_maps):
+                result["confidence_map"] = confidence_maps[idx]
+            results.append(result)
         return results
 
     def process_image(
@@ -160,6 +171,7 @@ class BasePipeline(ABC):
             - 'mask': Binary segmentation mask as numpy array
             - 'oriented_bbox': (center_x, center_y, width, height, angle_degrees)
             - 'score': Confidence score
+            - 'confidence_map': Optional per-pixel confidence values
         """
         if not self._models_loaded:
             self.load_models()
@@ -177,9 +189,20 @@ class BasePipeline(ABC):
             raise AttributeError(
                 "sam3 attribute not found. Ensure _initialize_models() sets self.sam3"
             )
-        masks = self.sam3.segment(pil_image, bboxes, text_prompt)
+        segment_output = self.sam3.segment(
+            pil_image, bboxes, text_prompt, return_confidence=True
+        )
+        if isinstance(segment_output, tuple):
+            masks, confidence_maps = segment_output
+        else:
+            masks = segment_output
+            confidence_maps = None
 
-        oriented_bboxes = self._calculate_oriented_bboxes(bboxes, masks)
-        results = self._create_result_dicts(bboxes, masks, scores, oriented_bboxes)
+        oriented_bboxes = self._calculate_oriented_bboxes(
+            bboxes, masks, confidence_maps
+        )
+        results = self._create_result_dicts(
+            bboxes, masks, scores, oriented_bboxes, confidence_maps
+        )
 
         return results

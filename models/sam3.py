@@ -1,7 +1,7 @@
 """SAM 3 segmenter using sam3 package."""
 
 from copy import deepcopy
-from typing import List, Optional, Union
+from typing import List, Optional, Tuple, Union
 
 import numpy as np
 import torch
@@ -28,6 +28,25 @@ class SAM3Segmenter:
         )
         self._loaded = False
 
+    @staticmethod
+    def _prepare_mask_output(mask: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """
+        Produce both a binary mask and a confidence map normalized to [0, 1].
+        """
+        mask_array = np.squeeze(np.array(mask))
+        if mask_array.ndim > 2 and mask_array.shape[0] == 1:
+            mask_array = mask_array[0]
+
+        confidence_map = mask_array.astype(np.float32)
+        max_val = confidence_map.max() if confidence_map.size > 0 else 0.0
+        if max_val > 1.0:
+            confidence_map = confidence_map / 255.0
+        confidence_map = np.nan_to_num(confidence_map, nan=0.0, posinf=1.0, neginf=0.0)
+        confidence_map = np.clip(confidence_map, 0.0, 1.0)
+
+        binary_mask = (confidence_map >= 0.5).astype(np.uint8)
+        return binary_mask, confidence_map
+
     def load(self):
         """Load the SAM 3 model and processor."""
         if self._loaded:
@@ -46,16 +65,19 @@ class SAM3Segmenter:
         image: Union[Image.Image, np.ndarray],
         bboxes: List[List[float]],
         text_prompt: str,
-    ) -> List[np.ndarray]:
+        return_confidence: bool = False,
+    ) -> Union[List[np.ndarray], Tuple[List[np.ndarray], List[np.ndarray]]]:
         """
         Generate segmentation masks from bounding boxes.
 
         Args:
             image: PIL Image or numpy array
             bboxes: List of bounding boxes, each as [x1, y1, x2, y2] in pixel coordinates
+            return_confidence: When True, also return per-pixel confidence maps
 
         Returns:
-            List of binary segmentation masks as numpy arrays (H, W) with values 0 or 1
+            List of binary segmentation masks. When return_confidence is True, returns
+            a tuple of (masks, confidence_maps).
         """
         if not self._loaded:
             self.load()
@@ -73,6 +95,7 @@ class SAM3Segmenter:
         )
 
         masks = []
+        confidence_maps = []
 
         # Process each bounding box
         for bbox in bboxes:
@@ -99,53 +122,40 @@ class SAM3Segmenter:
             # Extract masks from output
             if "masks" in output and len(output["masks"]) > 0:
                 # Get the first (best) mask
-                mask = output["masks"][0]
+                raw_mask = output["masks"][0]
+                if isinstance(raw_mask, torch.Tensor):
+                    raw_mask = raw_mask.cpu().numpy()
 
-                # Convert to numpy array if needed
-                if isinstance(mask, torch.Tensor):
-                    mask = mask.cpu().numpy()
-
-                # Handle different mask formats and dimensions
-                mask = np.squeeze(mask)  # Remove singleton dimensions
-
-                # Ensure 2D mask
-                if len(mask.shape) > 2:
-                    mask = mask[0] if mask.shape[0] == 1 else mask
-
-                # Normalize to [0, 1] range if needed
-                if mask.dtype == bool:
-                    mask = mask.astype(np.uint8)
-                elif mask.max() > 1.0:
-                    mask = (mask / 255.0).astype(np.float32)
-                    mask = (mask > 0.5).astype(np.uint8)
-                elif mask.dtype != np.uint8:
-                    mask = (mask > 0.5).astype(np.uint8)
-                else:
-                    # Already uint8, just ensure binary
-                    mask = (mask > 0).astype(np.uint8)
-
-                masks.append(mask)
+                binary_mask, confidence_map = self._prepare_mask_output(raw_mask)
+                masks.append(binary_mask)
+                confidence_maps.append(confidence_map)
             else:
                 # Return empty mask if no segmentation found
                 h, w = image.size[1], image.size[0]
                 masks.append(np.zeros((h, w), dtype=np.uint8))
+                confidence_maps.append(np.zeros((h, w), dtype=np.float32))
 
+        if return_confidence:
+            return masks, confidence_maps
         return masks
 
     def segment_text_only(
         self,
         image: Union[Image.Image, np.ndarray],
         text_prompt: str,
-    ) -> List[np.ndarray]:
+        return_confidence: bool = False,
+    ) -> Union[List[np.ndarray], Tuple[List[np.ndarray], List[np.ndarray]]]:
         """
         Generate segmentation masks from text prompt only (without bounding boxes).
 
         Args:
             image: PIL Image or numpy array
             text_prompt: Text description of objects to segment
+            return_confidence: When True, also return per-pixel confidence maps
 
         Returns:
-            List of binary segmentation masks as numpy arrays (H, W) with values 0 or 1
+            List of binary segmentation masks. When return_confidence is True, returns
+            a tuple of (masks, confidence_maps).
         """
         if not self._loaded:
             self.load()
@@ -163,6 +173,7 @@ class SAM3Segmenter:
         )
 
         masks = []
+        confidence_maps = []
 
         # Extract masks from output
         if "masks" in output and len(output["masks"]) > 0:
@@ -171,29 +182,15 @@ class SAM3Segmenter:
                 if isinstance(mask, torch.Tensor):
                     mask = mask.cpu().numpy()
 
-                # Handle different mask formats and dimensions
-                mask = np.squeeze(mask)  # Remove singleton dimensions
-
-                # Ensure 2D mask
-                if len(mask.shape) > 2:
-                    mask = mask[0] if mask.shape[0] == 1 else mask
-
-                # Normalize to [0, 1] range if needed
-                if mask.dtype == bool:
-                    mask = mask.astype(np.uint8)
-                elif mask.max() > 1.0:
-                    mask = (mask / 255.0).astype(np.float32)
-                    mask = (mask > 0.5).astype(np.uint8)
-                elif mask.dtype != np.uint8:
-                    mask = (mask > 0.5).astype(np.uint8)
-                else:
-                    # Already uint8, just ensure binary
-                    mask = (mask > 0).astype(np.uint8)
-
-                masks.append(mask)
+                binary_mask, confidence_map = self._prepare_mask_output(mask)
+                masks.append(binary_mask)
+                confidence_maps.append(confidence_map)
         else:
             # Return empty mask if no segmentation found
             h, w = image.size[1], image.size[0]
             masks.append(np.zeros((h, w), dtype=np.uint8))
+            confidence_maps.append(np.zeros((h, w), dtype=np.float32))
 
+        if return_confidence:
+            return masks, confidence_maps
         return masks
