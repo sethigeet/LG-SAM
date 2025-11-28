@@ -1,5 +1,6 @@
 import json
 import multiprocessing as mp
+import random
 import threading
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -12,7 +13,7 @@ from PIL import Image
 from shapely.geometry import Polygon
 from tqdm import tqdm
 
-from pipelines.florence2_sam3 import Florence2SAM3Pipeline
+from pipelines.flux2_sam3 import Flux2SAM3Pipeline
 
 
 def oriented_bbox_to_corners(
@@ -238,7 +239,7 @@ def process_annotation_batch(
         device = "cpu"
 
     # Initialize pipeline for this GPU (load once for the batch)
-    pipeline = Florence2SAM3Pipeline(device=device)
+    pipeline = Flux2SAM3Pipeline(device=device)
     pipeline.load_models()
 
     results = []
@@ -343,6 +344,7 @@ def test_pipeline_on_vrsbench(
     text_threshold: float = 0.3,
     num_gpus: Optional[int] = None,
     num_workers_per_gpu: int = 2,
+    num_images: Optional[int] = None,
 ) -> float:
     """
     Test the pipeline on vrsbench data and calculate mean IoU with parallel processing.
@@ -367,6 +369,10 @@ def test_pipeline_on_vrsbench(
         raise ValueError(
             f"No annotation files found starting with 'P' in {annotations_dir}"
         )
+
+    if num_images is not None:
+        print(f"Sampling {num_images} random annotation files")
+        annotation_files = random.sample(annotation_files, num_images)
 
     print(f"Found {len(annotation_files)} annotation files")
 
@@ -555,8 +561,30 @@ if __name__ == "__main__":
         default=2,
         help="Number of worker processes per GPU (default: 2)",
     )
+    parser.add_argument(
+        "--num_images",
+        type=int,
+        default=None,
+        help="Number of images to process (default: all)",
+    )
 
     args = parser.parse_args()
+
+    assert args.num_images is None or args.num_images > 0
+    assert args.num_gpus is None or args.num_gpus > 0
+    assert args.num_workers_per_gpu is None or args.num_workers_per_gpu > 0
+    assert (
+        args.box_threshold is not None
+        and args.box_threshold >= 0.0
+        and args.box_threshold <= 1.0
+    )
+    assert (
+        args.text_threshold is not None
+        and args.text_threshold >= 0.0
+        and args.text_threshold <= 1.0
+    )
+    assert args.annotations_dir is not None and Path(args.annotations_dir).exists()
+    assert args.images_dir is not None and Path(args.images_dir).exists()
 
     mean_iou = test_pipeline_on_vrsbench(
         annotations_dir=args.annotations_dir,
@@ -565,6 +593,7 @@ if __name__ == "__main__":
         text_threshold=args.text_threshold,
         num_gpus=args.num_gpus,
         num_workers_per_gpu=args.num_workers_per_gpu,
+        num_images=args.num_images,
     )
 
     print(f"\nFinal Mean IoU: {mean_iou:.4f}")

@@ -1,14 +1,12 @@
 import cv2
 import numpy as np
 
-from pipelines.remotesam_sam3 import RemoteSAMSAM3Pipeline
+from pipelines.flux2_sam3 import Flux2SAM3Pipeline
 
-image_path = "samples/baseball.jpg"
-text_prompt = "swimming pool"
+image_path = "sample.png"
+text_prompt = "the tennis court in the middle"
 
-pipeline = RemoteSAMSAM3Pipeline(
-    checkpoint_path="../RemoteSAM/checkpoints/remotesamv1.pth"
-)
+pipeline = Flux2SAM3Pipeline()
 results = pipeline.process_image(
     image=image_path,
     text_prompt=text_prompt,
@@ -19,7 +17,6 @@ results = pipeline.process_image(
 print(f"\nFound {len(results)} objects:")
 for i, result in enumerate(results):
     print(f"\nObject {i + 1}:")
-    print(f"  Label: {result['label']}")
     print(f"  Score: {result['score']:.3f}")
     print(f"  Initial bbox: {result['initial_bbox']}")
     center_x, center_y, width, height, angle = result["oriented_bbox"]

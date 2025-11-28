@@ -131,3 +131,69 @@ class SAM3Segmenter:
                 masks.append(np.zeros((h, w), dtype=np.uint8))
 
         return masks
+
+    def segment_text_only(
+        self,
+        image: Union[Image.Image, np.ndarray],
+        text_prompt: str,
+    ) -> List[np.ndarray]:
+        """
+        Generate segmentation masks from text prompt only (without bounding boxes).
+
+        Args:
+            image: PIL Image or numpy array
+            text_prompt: Text description of objects to segment
+
+        Returns:
+            List of binary segmentation masks as numpy arrays (H, W) with values 0 or 1
+        """
+        if not self._loaded:
+            self.load()
+
+        # Convert numpy array to PIL Image if needed
+        if isinstance(image, np.ndarray):
+            image = Image.fromarray(image).convert("RGB")
+        elif not isinstance(image, Image.Image):
+            image = Image.open(image).convert("RGB")
+
+        # Set image in processor
+        inference_state = self.processor.set_image(image)
+        output = self.processor.set_text_prompt(
+            state=inference_state, prompt=text_prompt
+        )
+
+        masks = []
+
+        # Extract masks from output
+        if "masks" in output and len(output["masks"]) > 0:
+            for mask in output["masks"]:
+                # Convert to numpy array if needed
+                if isinstance(mask, torch.Tensor):
+                    mask = mask.cpu().numpy()
+
+                # Handle different mask formats and dimensions
+                mask = np.squeeze(mask)  # Remove singleton dimensions
+
+                # Ensure 2D mask
+                if len(mask.shape) > 2:
+                    mask = mask[0] if mask.shape[0] == 1 else mask
+
+                # Normalize to [0, 1] range if needed
+                if mask.dtype == bool:
+                    mask = mask.astype(np.uint8)
+                elif mask.max() > 1.0:
+                    mask = (mask / 255.0).astype(np.float32)
+                    mask = (mask > 0.5).astype(np.uint8)
+                elif mask.dtype != np.uint8:
+                    mask = (mask > 0.5).astype(np.uint8)
+                else:
+                    # Already uint8, just ensure binary
+                    mask = (mask > 0).astype(np.uint8)
+
+                masks.append(mask)
+        else:
+            # Return empty mask if no segmentation found
+            h, w = image.size[1], image.size[0]
+            masks.append(np.zeros((h, w), dtype=np.uint8))
+
+        return masks
