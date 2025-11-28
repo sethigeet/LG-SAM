@@ -1,5 +1,6 @@
-from typing import List, Optional, Tuple, Union
+from typing import Dict, List, Optional, Tuple, Union
 
+import numpy as np
 import torch
 from PIL import Image
 
@@ -7,6 +8,7 @@ from models.flux2 import Flux2Generator
 from models.sam3 import SAM3Segmenter
 from pipelines.base import BasePipeline
 from utils.bbox_utils import mask_to_bbox
+from utils.image_utils import load_image
 
 
 class Flux2SAM3Pipeline(BasePipeline):
@@ -119,3 +121,107 @@ class Flux2SAM3Pipeline(BasePipeline):
             return [], []
 
         return bboxes, scores
+
+    def process_batch(
+        self,
+        images: List[Union[str, Image.Image, np.ndarray]],
+        text_prompts: List[str],
+        num_inference_steps: int = 50,
+        guidance_scale: float = 4.0,
+        generator_seed: Optional[int] = None,
+        rectangle_prompt: str = "bright red rectangle",
+        **kwargs,
+    ) -> List[List[Dict]]:
+        """
+        Process a batch of images using FLUX2 and SAM3 with optimized batch generation.
+
+        Args:
+            images: List of image inputs
+            text_prompts: List of text descriptions
+            num_inference_steps: Steps for FLUX2
+            guidance_scale: Guidance scale for FLUX2
+            generator_seed: Seed for FLUX2
+            rectangle_prompt: Prompt for detecting the rectangle
+            **kwargs: Additional arguments
+
+        Returns:
+            List of lists of result dictionaries.
+        """
+        if not self._models_loaded:
+            self.load_models()
+
+        if len(images) != len(text_prompts):
+            raise ValueError("Number of images and text prompts must match.")
+
+        # Convert all images to PIL
+        pil_images = [load_image(img) for img in images]
+
+        # Step 1: Batch generate images with FLUX2 (this is the speedup)
+        generated_images = self.flux2.generate(
+            image=pil_images,
+            prompt=text_prompts,
+            num_inference_steps=num_inference_steps,
+            guidance_scale=guidance_scale,
+            generator_seed=generator_seed,
+        )
+
+        # If only one image was generated (edge case handling in generate), wrap it
+        if not isinstance(generated_images, list):
+            generated_images = [generated_images]
+
+        results_batch = []
+
+        # Step 2: Process each image sequentially for SAM3 parts
+        for i, (pil_image, generated_image, prompt) in enumerate(
+            zip(pil_images, generated_images, text_prompts)
+        ):
+            # --- Logic from _detect_objects ---
+            # Use SAM3 text-only segmentation to detect the rectangle on generated image
+            rectangle_masks = self.sam3.segment_text_only(
+                image=generated_image, text_prompt=rectangle_prompt
+            )
+
+            bboxes = []
+            scores = []
+
+            orig_size = pil_image.size
+            gen_size = generated_image.size
+            scale_x = orig_size[0] / gen_size[0] if gen_size[0] > 0 else 1.0
+            scale_y = orig_size[1] / gen_size[1] if gen_size[1] > 0 else 1.0
+
+            for mask in rectangle_masks:
+                mask_bboxes = mask_to_bbox(mask)
+                for bbox in mask_bboxes:
+                    x1, y1, x2, y2 = bbox
+                    x1_scaled = x1 * scale_x
+                    y1_scaled = y1 * scale_y
+                    x2_scaled = x2 * scale_x
+                    y2_scaled = y2 * scale_y
+                    bboxes.append([x1_scaled, y1_scaled, x2_scaled, y2_scaled])
+                    scores.append(1.0)
+
+            # --- Logic from process_image ---
+            if len(bboxes) == 0:
+                results_batch.append([])
+                continue
+
+            # Segment original image using detected bboxes
+            segment_output = self.sam3.segment(
+                pil_image, bboxes, prompt, return_confidence=True
+            )
+
+            if isinstance(segment_output, tuple):
+                masks, confidence_maps = segment_output
+            else:
+                masks = segment_output
+                confidence_maps = None
+
+            oriented_bboxes = self._calculate_oriented_bboxes(
+                bboxes, masks, confidence_maps
+            )
+            results = self._create_result_dicts(
+                bboxes, masks, scores, oriented_bboxes, confidence_maps
+            )
+            results_batch.append(results)
+
+        return results_batch

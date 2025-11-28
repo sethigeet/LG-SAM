@@ -214,10 +214,10 @@ def process_annotation_batch(
     box_threshold: float,
     text_threshold: float,
     progress_counter: Optional[Any] = None,
+    batch_size: int = 4,
 ) -> List[Tuple[str, List[float]]]:
     """
-    Process a batch of annotation files. This function loads models once
-    and processes multiple files, making it more efficient.
+    Process a batch of annotation files using batched inference.
 
     Args:
         ann_file_paths: List of paths to annotation JSON files
@@ -225,6 +225,8 @@ def process_annotation_batch(
         gpu_id: GPU ID to use (0, 1, 2, etc.)
         box_threshold: Confidence threshold for bounding boxes
         text_threshold: Confidence threshold for text matching
+        progress_counter: Shared counter for progress tracking
+        batch_size: Number of image-prompt pairs to process in parallel
 
     Returns:
         List of tuples (annotation_filename, list_of_ious)
@@ -242,50 +244,100 @@ def process_annotation_batch(
     pipeline = Flux2SAM3Pipeline(device=device)
     pipeline.load_models()
 
-    results = []
+    results = {}  # Map filename to list of IOUs
 
-    # Process each annotation file in the batch
+    # Buffers for batch processing
+    batch_images = []
+    batch_prompts = []
+    batch_metadata = []  # (ann_filename, gt_poly)
+
+    def flush_batch():
+        if not batch_images:
+            return
+
+        try:
+            # Run batched inference
+            batch_results = pipeline.process_batch(
+                batch_images,
+                batch_prompts,
+            )
+
+            # Process results
+            for i, detection_results in enumerate(batch_results):
+                ann_filename, gt_poly = batch_metadata[i]
+
+                if ann_filename not in results:
+                    results[ann_filename] = []
+
+                if not detection_results:
+                    continue
+
+                # Find best prediction by score
+                best_result = max(detection_results, key=lambda x: x["score"])
+                best_oriented_bbox = best_result["oriented_bbox"]
+
+                # Convert predictions to polygons
+                center_x, center_y, width, height, angle = best_oriented_bbox
+                corners = oriented_bbox_to_corners(
+                    center_x, center_y, width, height, angle
+                )
+
+                try:
+                    pred_poly = Polygon(corners)
+                    if pred_poly.is_valid and pred_poly.area > 0:
+                        iou = polygon_iou(pred_poly, gt_poly)
+                        results[ann_filename].append(iou)
+                except Exception:
+                    continue
+
+        except Exception as e:
+            print(f"Error in batch processing: {e}")
+        finally:
+            # Clear buffers
+            batch_images.clear()
+            batch_prompts.clear()
+            batch_metadata.clear()
+
+    # Process each annotation file
     for ann_file_path in ann_file_paths:
         ann_file = Path(ann_file_path)
-        image_ious = []
 
-        # Load annotation
+        # Initialize result list for this file if not present
+        if ann_file.name not in results:
+            results[ann_file.name] = []
+
         try:
             with open(ann_file, "r") as f:
                 ann_data = json.load(f)
         except Exception:
-            results.append((ann_file.name, []))
             continue
 
-        # Get image filename
         image_filename = ann_data.get("image", None)
         if image_filename is None:
             image_filename = ann_file.stem + ".png"
 
-        # Try different possible image paths
         image_path = images_path / image_filename
         if not image_path.exists():
             image_path = images_path / (ann_file.stem + ".jpg")
         if not image_path.exists():
-            results.append((ann_file.name, []))
             continue
 
-        # Load image
         try:
+            # We need to open image to get size for GT polygon validation
+            # And we pass the PIL image to the batch to avoid re-opening
             image = Image.open(image_path).convert("RGB")
             image_width, image_height = image.size
         except Exception:
-            results.append((ann_file.name, []))
             continue
 
-        # Process each object separately with its referring_sentence
+        # Flag to track if we processed this file
+        file_processed = False
+
         for obj in ann_data.get("objects", []):
-            # Get referring sentence as text prompt
             referring_sentence = obj.get("referring_sentence", "")
             if not referring_sentence:
                 continue
 
-            # Get ground truth polygon
             obj_corner = obj.get("obj_corner")
             if obj_corner is None or len(obj_corner) != 8:
                 continue
@@ -297,44 +349,22 @@ def process_annotation_batch(
             except Exception:
                 continue
 
-            # Run pipeline with this object's referring sentence
-            try:
-                detection_results = pipeline.process_image(
-                    image,
-                    referring_sentence,  # box_threshold, text_threshold
-                )
-                if not detection_results:
-                    continue
-            except Exception:
-                continue
+            # Add to batch
+            batch_images.append(image)  # Use loaded PIL image
+            batch_prompts.append(referring_sentence)
+            batch_metadata.append((ann_file.name, gt_poly))
+            file_processed = True
 
-            # Find best prediction by score
-            best_result = max(detection_results, key=lambda x: x["score"])
-            best_oriented_bbox = best_result["oriented_bbox"]
+            if len(batch_images) >= batch_size:
+                flush_batch()
 
-            # Convert predictions to polygons
-            center_x, center_y, width, height, angle = best_oriented_bbox
-
-            # Convert to corner points
-            corners = oriented_bbox_to_corners(center_x, center_y, width, height, angle)
-
-            # Create polygon and calculate IoU
-            try:
-                pred_poly = Polygon(corners)
-                if pred_poly.is_valid and pred_poly.area > 0:
-                    iou = polygon_iou(pred_poly, gt_poly)
-                    image_ious.append(iou)
-            except Exception:
-                continue
-
-        results.append((ann_file.name, image_ious))
-
-        # Update progress counter after processing each image
-        if progress_counter is not None:
-            # Manager.Value() proxies handle synchronization internally
+        if file_processed and progress_counter is not None:
             progress_counter.value += 1
 
-    return results
+    # Process remaining items
+    flush_batch()
+
+    return list(results.items())
 
 
 def test_pipeline_on_vrsbench(
@@ -345,6 +375,7 @@ def test_pipeline_on_vrsbench(
     num_gpus: Optional[int] = None,
     num_workers_per_gpu: int = 2,
     num_images: Optional[int] = None,
+    batch_size: int = 4,
 ) -> float:
     """
     Test the pipeline on vrsbench data and calculate mean IoU with parallel processing.
@@ -356,6 +387,7 @@ def test_pipeline_on_vrsbench(
         text_threshold: Confidence threshold for text matching
         num_gpus: Number of GPUs to use (None = auto-detect)
         num_workers_per_gpu: Number of worker processes per GPU
+        batch_size: Batch size for inference
 
     Returns:
         Mean IoU score
@@ -411,7 +443,14 @@ def test_pipeline_on_vrsbench(
 
             if batch_files:  # Only add non-empty batches
                 tasks.append(
-                    (batch_files, images_dir, gpu_id, box_threshold, text_threshold)
+                    (
+                        batch_files,
+                        images_dir,
+                        gpu_id,
+                        box_threshold,
+                        text_threshold,
+                        batch_size,
+                    )
                 )
 
     print(
@@ -431,7 +470,14 @@ def test_pipeline_on_vrsbench(
     # Add progress counter to all tasks
     tasks_with_progress = []
     for task in tasks:
-        batch_files, images_dir_arg, gpu_id, box_thresh, text_thresh = task
+        (
+            batch_files,
+            images_dir_arg,
+            gpu_id,
+            box_thresh,
+            text_thresh,
+            batch_size_arg,
+        ) = task
         tasks_with_progress.append(
             (
                 batch_files,
@@ -440,6 +486,7 @@ def test_pipeline_on_vrsbench(
                 box_thresh,
                 text_thresh,
                 progress_counter,
+                batch_size_arg,
             )
         )
 
@@ -567,12 +614,19 @@ if __name__ == "__main__":
         default=None,
         help="Number of images to process (default: all)",
     )
+    parser.add_argument(
+        "--batch_size",
+        type=int,
+        default=4,
+        help="Batch size for inference (default: 4)",
+    )
 
     args = parser.parse_args()
 
     assert args.num_images is None or args.num_images > 0
     assert args.num_gpus is None or args.num_gpus > 0
     assert args.num_workers_per_gpu is None or args.num_workers_per_gpu > 0
+    assert args.batch_size > 0
     assert (
         args.box_threshold is not None
         and args.box_threshold >= 0.0
@@ -594,6 +648,7 @@ if __name__ == "__main__":
         num_gpus=args.num_gpus,
         num_workers_per_gpu=args.num_workers_per_gpu,
         num_images=args.num_images,
+        batch_size=args.batch_size,
     )
 
     print(f"\nFinal Mean IoU: {mean_iou:.4f}")

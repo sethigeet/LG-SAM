@@ -206,3 +206,34 @@ class BasePipeline(ABC):
         )
 
         return results
+
+    def process_batch(
+        self,
+        images: List[Union[str, Image.Image, np.ndarray]],
+        text_prompts: List[str],
+        **kwargs,
+    ) -> List[List[Dict]]:
+        """
+        Process a batch of images and return oriented bounding boxes for each.
+
+        Args:
+            images: List of image inputs (file path, PIL Image, or numpy array)
+            text_prompts: List of text descriptions of objects to detect
+            **kwargs: Additional arguments passed to _detect_objects
+
+        Returns:
+            List of lists of dictionaries, where each inner list contains results for one image.
+        """
+        if not self._models_loaded:
+            self.load_models()
+
+        if len(images) != len(text_prompts):
+            raise ValueError("Number of images and text prompts must match.")
+
+        # Default implementation: loop through images
+        # Subclasses can override this for true batch processing
+        results = []
+        for img, prompt in zip(images, text_prompts):
+            results.append(self.process_image(img, prompt, **kwargs))
+
+        return results

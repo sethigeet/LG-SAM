@@ -1,6 +1,6 @@
 """FLUX.2-dev image generator using diffusers."""
 
-from typing import Optional, Union
+from typing import List, Optional, Union
 
 import torch
 from diffusers import Flux2Pipeline
@@ -31,7 +31,7 @@ class Flux2Generator:
         repo_id = "black-forest-labs/FLUX.2-dev"
 
         # Initialize pipeline with bfloat16 for H100
-        self.pipe = Flux2Pipeline.from_pretrained(repo_id, dtype=torch.bfloat16)
+        self.pipe = Flux2Pipeline.from_pretrained(repo_id, torch_dtype=torch.bfloat16)
 
         # Enable CPU offload for memory management (needed even for H100)
         # This ensures text-encoder, transformer, and VAE are offloaded appropriately
@@ -42,32 +42,53 @@ class Flux2Generator:
 
     def generate(
         self,
-        image: Image.Image,
-        prompt: str,
+        image: Union[Image.Image, List[Image.Image]],
+        prompt: Union[str, List[str]],
         num_inference_steps: int = 50,
         guidance_scale: float = 4.0,
         generator_seed: Optional[int] = None,
-    ) -> Image.Image:
+    ) -> Union[Image.Image, List[Image.Image]]:
         """
         Generate an image with a rectangle drawn around the object described in the prompt.
 
         Args:
-            image: Input PIL Image in RGB format
-            prompt: Text description of the object to draw a rectangle around
+            image: Input PIL Image or list of PIL Images in RGB format
+            prompt: Text description or list of descriptions of the object(s)
             num_inference_steps: Number of inference steps (default: 50)
             guidance_scale: Guidance scale for generation (default: 4.0)
             generator_seed: Optional random seed for reproducibility
 
         Returns:
-            Generated PIL Image with rectangle drawn around the object
+            Generated PIL Image or list of PIL Images with rectangle drawn around the object
         """
         if not self._loaded:
             self.load()
 
-        # Augment the prompt to ask FLUX2 to draw a rectangle around the object
-        augmented_prompt = (
-            f"Draw a bright red rectangle around the object described below: {prompt}."
-        )
+        # Handle batch input
+        is_batch = isinstance(image, list)
+        images = image if is_batch else [image]
+        prompts = prompt if isinstance(prompt, list) else [prompt]
+
+        if len(images) != len(prompts) and len(prompts) != 1:
+            # If we have multiple images but one prompt, replicate the prompt
+            if len(prompts) == 1:
+                prompts = prompts * len(images)
+            else:
+                raise ValueError(
+                    "Number of images and prompts must match, or provide a single prompt."
+                )
+        elif len(images) != len(prompts):
+            # This case handles if we have multiple prompts but one image (unlikely but possible)
+            if len(images) == 1:
+                images = images * len(prompts)
+            else:
+                raise ValueError("Number of images and prompts must match.")
+
+        # Augment the prompts
+        augmented_prompts = [
+            f"Draw a bright red rectangle around the object described below: {p}."
+            for p in prompts
+        ]
 
         # Create generator with seed if provided
         if generator_seed is not None:
@@ -76,14 +97,16 @@ class Flux2Generator:
             generator = torch.Generator(device=self.device)
 
         # Generate image using image-to-image (inpainting/editing) mode
-        # FLUX2Pipeline supports multi-image input, so we pass the image as a list
+        # FLUX2Pipeline supports multi-image input
         generated_images = self.pipe(
-            prompt=augmented_prompt,
-            image=[image],
+            prompt=augmented_prompts,
+            image=images,
             generator=generator,
             num_inference_steps=num_inference_steps,
             guidance_scale=guidance_scale,
         ).images
 
-        # Return the first generated image
+        # Return list if batch input, else single image
+        if is_batch or (isinstance(prompt, list) and len(prompt) > 1):
+            return generated_images
         return generated_images[0]
