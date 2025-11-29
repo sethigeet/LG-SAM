@@ -28,10 +28,11 @@ class Flux2Generator:
             return
 
         print("Loading FLUX.2-dev model...")
-        repo_id = "black-forest-labs/FLUX.2-dev"
 
         # Initialize pipeline with bfloat16 for H100
-        self.pipe = Flux2Pipeline.from_pretrained(repo_id, torch_dtype=torch.bfloat16)
+        self.pipe = Flux2Pipeline.from_pretrained(
+            "black-forest-labs/FLUX.2-dev", torch_dtype=torch.bfloat16
+        )
 
         # Enable CPU offload for memory management (needed even for H100)
         # This ensures text-encoder, transformer, and VAE are offloaded appropriately

@@ -14,7 +14,7 @@ from PIL import Image
 from shapely.geometry import Polygon
 from tqdm import tqdm
 
-from pipelines.flux2_sam3 import Flux2SAM3Pipeline
+from pipelines.qwen_sam3 import QwenSAM3Pipeline
 
 
 def oriented_bbox_to_corners(
@@ -381,7 +381,7 @@ def process_annotation_batch(
         device = "cpu"
 
     # Initialize pipeline for this GPU (load once for the batch)
-    pipeline = Flux2SAM3Pipeline(device=device)
+    pipeline = QwenSAM3Pipeline(device=device)
     pipeline.load_models()
 
     results = {}  # Map filename to list of IOUs

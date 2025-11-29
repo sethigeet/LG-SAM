@@ -1,12 +1,12 @@
 import cv2
 import numpy as np
 
-from pipelines.flux2_sam3 import Flux2SAM3Pipeline
+from pipelines.qwen_sam3 import QwenSAM3Pipeline
 
 image_path = "sample.png"
-text_prompt = "the tennis court in the middle"
+text_prompt = "the tennis court which have no courts its right"
 
-pipeline = Flux2SAM3Pipeline()
+pipeline = QwenSAM3Pipeline()
 results = pipeline.process_image(
     image=image_path,
     text_prompt=text_prompt,
