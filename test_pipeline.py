@@ -529,8 +529,201 @@ def process_annotation_batch(
     return list(results.items())
 
 
+def process_annotation_objects_batch(
+    ann_objects: List[dict],
+    images_dir: str,
+    gpu_id: int,
+    box_threshold: float,
+    text_threshold: float,
+    progress_counter: Optional[Any] = None,
+    batch_size: int = 4,
+    viz_dir: Optional[str] = None,
+    rewrite_prompt: bool = False,
+) -> List[Tuple[str, List[float]]]:
+    """
+    Process a batch of annotation objects using batched inference.
+
+    Args:
+        ann_objects: List of annotation objects (dicts with 'image', 'objects', etc.)
+        images_dir: Directory containing images
+        gpu_id: GPU ID to use (0, 1, 2, etc.)
+        box_threshold: Confidence threshold for bounding boxes
+        text_threshold: Confidence threshold for text matching
+        progress_counter: Shared counter for progress tracking
+        batch_size: Number of image-prompt pairs to process in parallel
+        viz_dir: Directory to save visualizations (optional)
+        rewrite_prompt: Whether to rewrite the prompt
+
+    Returns:
+        List of tuples (annotation_identifier, list_of_ious)
+    """
+    images_path = Path(images_dir)
+
+    if viz_dir:
+        Path(viz_dir).mkdir(parents=True, exist_ok=True)
+
+    # Set CUDA device for this process
+    if torch.cuda.is_available():
+        device = f"cuda:{gpu_id}"
+        torch.cuda.set_device(gpu_id)
+    else:
+        device = "cpu"
+
+    # Initialize pipeline for this GPU (load once for the batch)
+    pipeline = QwenSAM3Pipeline(device=device)
+    pipeline.load_models()
+
+    results = {}  # Map identifier to list of IOUs
+
+    # Buffers for batch processing
+    batch_images = []
+    batch_prompts = []
+    batch_metadata = []  # (ann_identifier, gt_poly, referring_sentence, obj_idx)
+
+    def flush_batch():
+        if not batch_images:
+            return
+
+        try:
+            # Run batched inference
+            batch_results = pipeline.process_batch(
+                batch_images,
+                batch_prompts,
+                rewrite_prompt=rewrite_prompt,
+            )
+
+            # Process results
+            for i, detection_results in enumerate(batch_results):
+                ann_identifier, gt_poly, referring_sentence, obj_idx = batch_metadata[i]
+
+                if ann_identifier not in results:
+                    results[ann_identifier] = []
+
+                if not detection_results:
+                    continue
+
+                # Find best prediction by score
+                best_result = max(detection_results, key=lambda x: x["score"])
+                best_oriented_bbox = best_result["oriented_bbox"]
+
+                # Convert predictions to polygons
+                center_x, center_y, width, height, angle = best_oriented_bbox
+                corners = oriented_bbox_to_corners(
+                    center_x, center_y, width, height, angle
+                )
+
+                if viz_dir:
+                    try:
+                        # Convert PIL image to cv2 (BGR)
+                        pil_img = batch_images[i]
+                        cv2_img = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
+
+                        output_filename = f"{ann_identifier}_{obj_idx}.png"
+                        output_path = str(Path(viz_dir) / output_filename)
+
+                        visualize_result(
+                            cv2_img,
+                            best_result,
+                            referring_sentence,
+                            gt_poly,
+                            output_path,
+                        )
+                    except Exception as e:
+                        print(f"Error visualizing result: {e}")
+
+                try:
+                    pred_poly = Polygon(corners)
+                    if pred_poly.is_valid and pred_poly.area > 0:
+                        iou = polygon_iou(pred_poly, gt_poly)
+                        results[ann_identifier].append(iou)
+                except Exception:
+                    continue
+
+        except Exception as e:
+            print(f"Error in batch processing: {e}")
+        finally:
+            # Clear buffers
+            batch_images.clear()
+            batch_prompts.clear()
+            batch_metadata.clear()
+
+    # Process each annotation object
+    for ann_idx, ann_data in enumerate(ann_objects):
+        # Use image filename or index as identifier
+        image_filename = ann_data.get("image", None)
+        if image_filename:
+            ann_identifier = Path(image_filename).stem
+        else:
+            ann_identifier = f"annotation_{ann_idx}"
+
+        # Initialize result list for this annotation if not present
+        if ann_identifier not in results:
+            results[ann_identifier] = []
+
+        if image_filename is None:
+            continue
+
+        image_path = images_path / image_filename
+        if not image_path.exists():
+            # Try common extensions
+            for ext in [".png", ".jpg", ".jpeg"]:
+                alt_path = images_path / (Path(image_filename).stem + ext)
+                if alt_path.exists():
+                    image_path = alt_path
+                    break
+            else:
+                continue
+
+        try:
+            # We need to open image to get size for GT polygon validation
+            # And we pass the PIL image to the batch to avoid re-opening
+            image = Image.open(image_path).convert("RGB")
+            image_width, image_height = image.size
+        except Exception:
+            continue
+
+        # Flag to track if we processed this annotation
+        annotation_processed = False
+
+        for obj_idx, obj in enumerate(ann_data.get("objects", [])):
+            referring_sentence = obj.get("referring_sentence", "")
+            if not referring_sentence:
+                continue
+
+            obj_corner = obj.get("obj_corner")
+            if obj_corner is None or len(obj_corner) != 8:
+                continue
+
+            try:
+                gt_poly = obj_corner_to_polygon(obj_corner, image_width, image_height)
+                if not gt_poly.is_valid or gt_poly.area <= 0:
+                    continue
+            except Exception:
+                continue
+
+            # Add to batch
+            batch_images.append(image)  # Use loaded PIL image
+            batch_prompts.append(referring_sentence)
+            batch_metadata.append(
+                (ann_identifier, gt_poly, referring_sentence, obj_idx)
+            )
+            annotation_processed = True
+
+            if len(batch_images) >= batch_size:
+                flush_batch()
+
+        if annotation_processed and progress_counter is not None:
+            progress_counter.value += 1
+
+    # Process remaining items
+    flush_batch()
+
+    return list(results.items())
+
+
 def test_pipeline_on_vrsbench(
-    annotations_dir: str = "data/vrsbench/annotations",
+    annotations_dir: Optional[str] = "data/vrsbench/annotations",
+    annotations_file: Optional[str] = "data/vrsbench/annotations.json",
     images_dir: str = "data/vrsbench/images",
     box_threshold: float = 0.4,
     text_threshold: float = 0.3,
@@ -545,7 +738,8 @@ def test_pipeline_on_vrsbench(
     Test the pipeline on vrsbench data and calculate mean IoU with parallel processing.
 
     Args:
-        annotations_dir: Directory containing annotation JSON files
+        annotations_dir: Directory containing annotation JSON files (used if annotations_file is None)
+        annotations_file: JSON file containing an array of annotation objects (alternative to annotations_dir)
         images_dir: Directory containing images
         box_threshold: Confidence threshold for bounding boxes
         text_threshold: Confidence threshold for text matching
@@ -558,21 +752,57 @@ def test_pipeline_on_vrsbench(
     Returns:
         Mean IoU score
     """
-    annotations_path = Path(annotations_dir)
+    use_annotations_file = annotations_file is not None
+    annotation_objects = None
+    annotation_files = None
 
-    # Find all annotation files starting with "P"
-    annotation_files = sorted(annotations_path.glob("P*.json"))
+    if use_annotations_file:
+        # Read annotation objects from JSON file
+        annotations_file_path = Path(annotations_file)
+        if not annotations_file_path.exists():
+            raise ValueError(f"Annotations file not found: {annotations_file}")
 
-    if len(annotation_files) == 0:
-        raise ValueError(
-            f"No annotation files found starting with 'P' in {annotations_dir}"
-        )
+        try:
+            with open(annotations_file_path, "r") as f:
+                annotation_objects = json.load(f)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"Invalid JSON in annotations file: {e}")
 
-    if num_images is not None:
-        print(f"Sampling {num_images} random annotation files")
-        annotation_files = random.sample(annotation_files, num_images)
+        if not isinstance(annotation_objects, list):
+            raise ValueError("Annotations file must contain a JSON array")
 
-    print(f"Found {len(annotation_files)} annotation files")
+        if len(annotation_objects) == 0:
+            raise ValueError(f"No annotation objects found in {annotations_file}")
+
+        if num_images is not None:
+            print(f"Sampling {num_images} random annotation objects")
+            annotation_objects = random.sample(annotation_objects, num_images)
+
+        print(f"Found {len(annotation_objects)} annotation objects")
+    else:
+        # Use annotations_dir (original behavior)
+        if annotations_dir is None:
+            raise ValueError(
+                "Either annotations_dir or annotations_file must be provided"
+            )
+
+        annotations_path = Path(annotations_dir)
+        if not annotations_path.exists():
+            raise ValueError(f"Annotations directory not found: {annotations_dir}")
+
+        # Find all annotation files starting with "P"
+        annotation_files = sorted(annotations_path.glob("P*.json"))
+
+        if len(annotation_files) == 0:
+            raise ValueError(
+                f"No annotation files found starting with 'P' in {annotations_dir}"
+            )
+
+        if num_images is not None:
+            print(f"Sampling {num_images} random annotation files")
+            annotation_files = random.sample(annotation_files, num_images)
+
+        print(f"Found {len(annotation_files)} annotation files")
 
     if viz_dir:
         print(f"Saving visualizations to {viz_dir}")
@@ -590,44 +820,86 @@ def test_pipeline_on_vrsbench(
         print("No CUDA GPUs available, using CPU")
         num_gpus = 1
 
-    # Group files by GPU (round-robin) and create batches for each worker
-    files_per_gpu = [[] for _ in range(num_gpus)]
-    for idx, ann_file in enumerate(annotation_files):
-        gpu_id = idx % num_gpus
-        files_per_gpu[gpu_id].append(str(ann_file))
-
-    # Create batches: distribute files across workers for each GPU
+    # Create batches based on whether we're using annotation files or objects
     max_workers = num_gpus * num_workers_per_gpu
     tasks = []
-    for gpu_id in range(num_gpus):
-        gpu_files = files_per_gpu[gpu_id]
-        # Split files for this GPU across workers
-        files_per_worker = len(gpu_files) // num_workers_per_gpu
-        for worker_idx in range(num_workers_per_gpu):
-            start_idx = worker_idx * files_per_worker
-            if worker_idx == num_workers_per_gpu - 1:
-                # Last worker gets remaining files
-                batch_files = gpu_files[start_idx:]
-            else:
-                batch_files = gpu_files[start_idx : start_idx + files_per_worker]
 
-            if batch_files:  # Only add non-empty batches
-                tasks.append(
-                    (
-                        batch_files,
-                        images_dir,
-                        gpu_id,
-                        box_threshold,
-                        text_threshold,
-                        batch_size,
-                        viz_dir,
-                        rewrite_prompt,
+    if use_annotations_file:
+        # Group annotation objects by GPU (round-robin)
+        objects_per_gpu = [[] for _ in range(num_gpus)]
+        for idx, ann_obj in enumerate(annotation_objects):
+            gpu_id = idx % num_gpus
+            objects_per_gpu[gpu_id].append(ann_obj)
+
+        # Create batches: distribute objects across workers for each GPU
+        for gpu_id in range(num_gpus):
+            gpu_objects = objects_per_gpu[gpu_id]
+            # Split objects for this GPU across workers
+            objects_per_worker = len(gpu_objects) // num_workers_per_gpu
+            for worker_idx in range(num_workers_per_gpu):
+                start_idx = worker_idx * objects_per_worker
+                if worker_idx == num_workers_per_gpu - 1:
+                    # Last worker gets remaining objects
+                    batch_objects = gpu_objects[start_idx:]
+                else:
+                    batch_objects = gpu_objects[
+                        start_idx : start_idx + objects_per_worker
+                    ]
+
+                if batch_objects:  # Only add non-empty batches
+                    tasks.append(
+                        (
+                            batch_objects,
+                            images_dir,
+                            gpu_id,
+                            box_threshold,
+                            text_threshold,
+                            batch_size,
+                            viz_dir,
+                            rewrite_prompt,
+                        )
                     )
-                )
 
-    print(
-        f"Processing {len(annotation_files)} files in {len(tasks)} batches across {num_gpus} GPU(s)"
-    )
+        print(
+            f"Processing {len(annotation_objects)} annotation objects in {len(tasks)} batches across {num_gpus} GPU(s)"
+        )
+    else:
+        # Group files by GPU (round-robin) and create batches for each worker
+        files_per_gpu = [[] for _ in range(num_gpus)]
+        for idx, ann_file in enumerate(annotation_files):
+            gpu_id = idx % num_gpus
+            files_per_gpu[gpu_id].append(str(ann_file))
+
+        # Create batches: distribute files across workers for each GPU
+        for gpu_id in range(num_gpus):
+            gpu_files = files_per_gpu[gpu_id]
+            # Split files for this GPU across workers
+            files_per_worker = len(gpu_files) // num_workers_per_gpu
+            for worker_idx in range(num_workers_per_gpu):
+                start_idx = worker_idx * files_per_worker
+                if worker_idx == num_workers_per_gpu - 1:
+                    # Last worker gets remaining files
+                    batch_files = gpu_files[start_idx:]
+                else:
+                    batch_files = gpu_files[start_idx : start_idx + files_per_worker]
+
+                if batch_files:  # Only add non-empty batches
+                    tasks.append(
+                        (
+                            batch_files,
+                            images_dir,
+                            gpu_id,
+                            box_threshold,
+                            text_threshold,
+                            batch_size,
+                            viz_dir,
+                            rewrite_prompt,
+                        )
+                    )
+
+        print(
+            f"Processing {len(annotation_files)} files in {len(tasks)} batches across {num_gpus} GPU(s)"
+        )
 
     # Process in parallel using ProcessPoolExecutor
     all_ious = []
@@ -639,11 +911,22 @@ def test_pipeline_on_vrsbench(
     manager = ctx.Manager()
     progress_counter = manager.Value("i", 0)  # Shared integer counter
 
-    # Add progress counter to all tasks
+    # Add progress counter to all tasks and determine processing function
     tasks_with_progress = []
+    process_func = (
+        process_annotation_objects_batch
+        if use_annotations_file
+        else process_annotation_batch
+    )
+    # Calculate total items based on which mode we're using
+    if use_annotations_file:
+        total_items = len(annotation_objects)
+    else:
+        total_items = len(annotation_files)
+
     for task in tasks:
         (
-            batch_files,
+            batch_data,
             images_dir_arg,
             gpu_id,
             box_thresh,
@@ -654,7 +937,7 @@ def test_pipeline_on_vrsbench(
         ) = task
         tasks_with_progress.append(
             (
-                batch_files,
+                batch_data,
                 images_dir_arg,
                 gpu_id,
                 box_thresh,
@@ -671,11 +954,11 @@ def test_pipeline_on_vrsbench(
         # Submit all batch tasks
         future_to_task = {}
         for task in tasks_with_progress:
-            future = executor.submit(process_annotation_batch, *task)
+            future = executor.submit(process_func, *task)
             future_to_task[future] = task
 
         # Create progress bar that updates based on shared counter
-        pbar = tqdm(total=len(annotation_files), desc="Processing images", unit="image")
+        pbar = tqdm(total=total_items, desc="Processing images", unit="image")
         last_count = 0
         stop_polling = threading.Event()
 
@@ -748,11 +1031,19 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description="Test pipeline on vrsbench data")
-    parser.add_argument(
+
+    # Create mutually exclusive group for annotations_dir and annotations_file
+    annotations_group = parser.add_mutually_exclusive_group()
+    annotations_group.add_argument(
         "--annotations_dir",
         type=str,
         default="data/vrsbench/annotations",
         help="Directory containing annotation JSON files",
+    )
+    annotations_group.add_argument(
+        "--annotations_file",
+        type=str,
+        help="JSON file containing an array of annotation file paths (mutually exclusive with annotations_dir)",
     )
     parser.add_argument(
         "--images_dir",
@@ -824,11 +1115,26 @@ if __name__ == "__main__":
         and args.text_threshold >= 0.0
         and args.text_threshold <= 1.0
     )
-    assert args.annotations_dir is not None and Path(args.annotations_dir).exists()
+    # Validate that either annotations_file or annotations_dir is provided (mutually exclusive)
+    # Note: argparse's mutually_exclusive_group prevents both from being explicitly provided,
+    # but annotations_dir may still have its default value even if annotations_file is provided.
+    # The function will use annotations_file if provided and ignore annotations_dir.
+    if args.annotations_file is not None:
+        assert Path(args.annotations_file).exists(), (
+            f"Annotations file not found: {args.annotations_file}"
+        )
+        # If annotations_file is provided, annotations_dir should not be explicitly set
+        # (mutually_exclusive_group handles this, but we ensure annotations_dir is None for clarity)
+        args.annotations_dir = None
+    else:
+        assert (
+            args.annotations_dir is not None and Path(args.annotations_dir).exists()
+        ), f"Annotations directory not found: {args.annotations_dir}"
     assert args.images_dir is not None and Path(args.images_dir).exists()
 
     mean_iou = test_pipeline_on_vrsbench(
         annotations_dir=args.annotations_dir,
+        annotations_file=args.annotations_file,
         images_dir=args.images_dir,
         box_threshold=args.box_threshold,
         text_threshold=args.text_threshold,

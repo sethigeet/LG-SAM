@@ -61,7 +61,7 @@ class Qwen3VL:
         self,
         image: Union[Image.Image, List[Image.Image]],
         prompt: Union[str, List[str]],
-        max_new_tokens: int = 256,
+        max_new_tokens: int = 512,
     ) -> Union[str, List[str]]:
         """
         Generate text based on image and prompt using Qwen3-VL.
