@@ -351,6 +351,7 @@ def process_annotation_batch(
     progress_counter: Optional[Any] = None,
     batch_size: int = 4,
     viz_dir: Optional[str] = None,
+    rewrite_prompt: bool = False,
 ) -> List[Tuple[str, List[float]]]:
     """
     Process a batch of annotation files using batched inference.
@@ -364,6 +365,7 @@ def process_annotation_batch(
         progress_counter: Shared counter for progress tracking
         batch_size: Number of image-prompt pairs to process in parallel
         viz_dir: Directory to save visualizations (optional)
+        rewrite_prompt: Whether to rewrite the prompt
 
     Returns:
         List of tuples (annotation_filename, list_of_ious)
@@ -400,6 +402,7 @@ def process_annotation_batch(
             batch_results = pipeline.process_batch(
                 batch_images,
                 batch_prompts,
+                rewrite_prompt=rewrite_prompt,
             )
 
             # Process results
@@ -536,6 +539,7 @@ def test_pipeline_on_vrsbench(
     num_images: Optional[int] = None,
     batch_size: int = 4,
     viz_dir: Optional[str] = None,
+    rewrite_prompt: bool = False,
 ) -> float:
     """
     Test the pipeline on vrsbench data and calculate mean IoU with parallel processing.
@@ -549,6 +553,7 @@ def test_pipeline_on_vrsbench(
         num_workers_per_gpu: Number of worker processes per GPU
         batch_size: Batch size for inference
         viz_dir: Directory to save visualizations
+        rewrite_prompt: Whether to rewrite the prompt
 
     Returns:
         Mean IoU score
@@ -616,6 +621,7 @@ def test_pipeline_on_vrsbench(
                         text_threshold,
                         batch_size,
                         viz_dir,
+                        rewrite_prompt,
                     )
                 )
 
@@ -644,6 +650,7 @@ def test_pipeline_on_vrsbench(
             text_thresh,
             batch_size_arg,
             viz_dir_arg,
+            rewrite_prompt_arg,
         ) = task
         tasks_with_progress.append(
             (
@@ -655,6 +662,7 @@ def test_pipeline_on_vrsbench(
                 progress_counter,
                 batch_size_arg,
                 viz_dir_arg,
+                rewrite_prompt_arg,
             )
         )
 
@@ -794,6 +802,11 @@ if __name__ == "__main__":
         default=None,
         help="Directory to save visualizations (default: None, no visualization)",
     )
+    parser.add_argument(
+        "--rewrite_prompt",
+        action="store_true",
+        help="Whether to rewrite the prompt using Qwen3-VL",
+    )
 
     args = parser.parse_args()
 
@@ -824,6 +837,7 @@ if __name__ == "__main__":
         num_images=args.num_images,
         batch_size=args.batch_size,
         viz_dir=args.viz_dir,
+        rewrite_prompt=args.rewrite_prompt,
     )
 
     print(f"\nFinal Mean IoU: {mean_iou:.4f}")

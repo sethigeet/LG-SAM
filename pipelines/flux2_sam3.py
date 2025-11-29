@@ -5,6 +5,7 @@ import torch
 from PIL import Image
 
 from models.flux2 import Flux2Generator
+from models.qwen3_vl import Qwen3VL
 from models.sam3 import SAM3Segmenter
 from pipelines.base import BasePipeline
 from utils.bbox_utils import mask_to_bbox
@@ -30,9 +31,10 @@ class Flux2SAM3Pipeline(BasePipeline):
         super().__init__(device=device)
 
     def _initialize_models(self):
-        """Initialize FLUX.2-dev generator and SAM 3 segmenter."""
+        """Initialize FLUX.2-dev generator, Qwen3-VL, and SAM 3 segmenter."""
         self.flux2 = Flux2Generator(device=self.device)
         self.sam3 = SAM3Segmenter(device=self.device)
+        self.qwen3vl = Qwen3VL(device=self.device)
 
     def load_models(self):
         """Load all models."""
@@ -41,6 +43,8 @@ class Flux2SAM3Pipeline(BasePipeline):
                 self.flux2.load()
             if hasattr(self, "sam3") and hasattr(self.sam3, "load"):
                 self.sam3.load()
+            if hasattr(self, "qwen3vl") and hasattr(self.qwen3vl, "load"):
+                self.qwen3vl.load()
             self._models_loaded = True
 
     def _detect_objects(
@@ -51,11 +55,14 @@ class Flux2SAM3Pipeline(BasePipeline):
         guidance_scale: float = 4.0,
         generator_seed: Optional[int] = None,
         rectangle_prompt: str = "bright red rectangle",
+        rewrite_prompt: bool = True,
+        rewrite_instruction: Optional[str] = None,
         **kwargs,
     ) -> Tuple[List[List[float]], List[float]]:
         """
         Detect objects using FLUX2 and SAM3.
 
+        Step 0: Rewrite the prompt using Qwen3-VL (optional).
         Step 1: Use FLUX2 to generate an image with a rectangle drawn around the object.
         Step 2: Use SAM3 text-only segmentation to detect the rectangle in the generated image.
 
@@ -67,6 +74,8 @@ class Flux2SAM3Pipeline(BasePipeline):
             generator_seed: Optional random seed for FLUX2 generation
             rectangle_prompt: Text prompt to use for detecting the rectangle in SAM3
                              (default: "bright red rectangle")
+            rewrite_prompt: Whether to rewrite the prompt using Qwen3-VL (default: True)
+            rewrite_instruction: Instruction for prompt rewriting
             **kwargs: Additional arguments (not used)
 
         Returns:
@@ -74,6 +83,21 @@ class Flux2SAM3Pipeline(BasePipeline):
             - bboxes: List of bounding boxes, each as [x1, y1, x2, y2]
             - scores: List of confidence scores (set to 1.0 for detected rectangles)
         """
+        # Step 0: Rewrite prompt using Qwen3-VL
+        if rewrite_prompt:
+            if rewrite_instruction is None:
+                rewrite_instruction = "Describe the {prompt} visible in this image."
+
+            print(f"Original prompt: {text_prompt}")
+
+            if "{prompt}" in rewrite_instruction:
+                final_prompt = rewrite_instruction.format(prompt=text_prompt)
+            else:
+                final_prompt = f"{rewrite_instruction}\nOriginal Prompt: {text_prompt}"
+
+            text_prompt = self.qwen3vl.generate(image, final_prompt)
+            print(f"Rewritten prompt: {text_prompt}")
+
         # Step 1: Generate image with FLUX2 that has a rectangle drawn around the object
         generated_image = self.flux2.generate(
             image=image,
@@ -130,6 +154,8 @@ class Flux2SAM3Pipeline(BasePipeline):
         guidance_scale: float = 4.0,
         generator_seed: Optional[int] = None,
         rectangle_prompt: str = "bright red rectangle",
+        rewrite_prompt: bool = True,
+        rewrite_instruction: Optional[str] = None,
         **kwargs,
     ) -> List[List[Dict]]:
         """
@@ -142,6 +168,8 @@ class Flux2SAM3Pipeline(BasePipeline):
             guidance_scale: Guidance scale for FLUX2
             generator_seed: Seed for FLUX2
             rectangle_prompt: Prompt for detecting the rectangle
+            rewrite_prompt: Whether to rewrite the prompt using Qwen3-VL
+            rewrite_instruction: Instruction for prompt rewriting
             **kwargs: Additional arguments
 
         Returns:
@@ -155,6 +183,28 @@ class Flux2SAM3Pipeline(BasePipeline):
 
         # Convert all images to PIL
         pil_images = [load_image(img) for img in images]
+
+        # Step 0: Batch rewrite prompts
+        if rewrite_prompt:
+            if rewrite_instruction is None:
+                rewrite_instruction = "Describe the {prompt} visible in this image."
+
+            print("Rewriting prompts...")
+
+            # Construct full prompts for rewriting
+            rewriting_prompts = []
+            for p in text_prompts:
+                if "{prompt}" in rewrite_instruction:
+                    rewriting_prompts.append(rewrite_instruction.format(prompt=p))
+                else:
+                    rewriting_prompts.append(
+                        f"{rewrite_instruction}\nOriginal Prompt: {p}"
+                    )
+
+            text_prompts = self.qwen3vl.generate(pil_images, rewriting_prompts)
+            if isinstance(text_prompts, str):
+                text_prompts = [text_prompts]
+            print(f"Rewritten prompts: {text_prompts}")
 
         # Step 1: Batch generate images with FLUX2 (this is the speedup)
         generated_images = self.flux2.generate(

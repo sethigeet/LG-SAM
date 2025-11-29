@@ -4,9 +4,11 @@ import numpy as np
 import torch
 from PIL import Image
 
+from models.qwen3_vl import Qwen3VL
 from models.qwen_image_edit import QwenImageEditGenerator
 from models.sam3 import SAM3Segmenter
 from pipelines.base import BasePipeline
+from prompts import REWRITE_PROMPT
 from utils.bbox_utils import mask_to_bbox
 from utils.image_utils import load_image
 
@@ -30,9 +32,10 @@ class QwenSAM3Pipeline(BasePipeline):
         super().__init__(device=device)
 
     def _initialize_models(self):
-        """Initialize Qwen-Image-Edit generator and SAM 3 segmenter."""
+        """Initialize Qwen-Image-Edit generator, Qwen3-VL, and SAM 3 segmenter."""
         self.qwen = QwenImageEditGenerator(device=self.device)
         self.sam3 = SAM3Segmenter(device=self.device)
+        self.qwen3vl = Qwen3VL(device=self.device)
 
     def load_models(self):
         """Load all models."""
@@ -41,6 +44,8 @@ class QwenSAM3Pipeline(BasePipeline):
                 self.qwen.load()
             if hasattr(self, "sam3") and hasattr(self.sam3, "load"):
                 self.sam3.load()
+            if hasattr(self, "qwen3vl") and hasattr(self.qwen3vl, "load"):
+                self.qwen3vl.load()
             self._models_loaded = True
 
     def _detect_objects(
@@ -51,11 +56,13 @@ class QwenSAM3Pipeline(BasePipeline):
         guidance_scale: float = 4.0,
         generator_seed: Optional[int] = None,
         rectangle_prompt: str = "bright red rectangle",
+        rewrite_prompt: bool = True,
         **kwargs,
     ) -> Tuple[List[List[float]], List[float]]:
         """
         Detect objects using Qwen-Image-Edit and SAM3.
 
+        Step 0: Rewrite the prompt using Qwen3-VL (optional).
         Step 1: Use Qwen to generate an image with a rectangle drawn around the object.
         Step 2: Use SAM3 text-only segmentation to detect the rectangle in the generated image.
 
@@ -67,6 +74,7 @@ class QwenSAM3Pipeline(BasePipeline):
             generator_seed: Optional random seed for Qwen generation
             rectangle_prompt: Text prompt to use for detecting the rectangle in SAM3
                              (default: "bright red rectangle")
+            rewrite_prompt: Whether to rewrite the prompt using Qwen3-VL (default: True)
             **kwargs: Additional arguments (not used)
 
         Returns:
@@ -74,6 +82,15 @@ class QwenSAM3Pipeline(BasePipeline):
             - bboxes: List of bounding boxes, each as [x1, y1, x2, y2]
             - scores: List of confidence scores (set to 1.0 for detected rectangles)
         """
+        # Step 0: Rewrite prompt using Qwen3-VL
+        if rewrite_prompt:
+            if "{prompt}" in REWRITE_PROMPT:
+                final_prompt = REWRITE_PROMPT.format(prompt=text_prompt)
+            else:
+                final_prompt = f"{REWRITE_PROMPT}\nOriginal Prompt: {text_prompt}"
+
+            text_prompt = self.qwen3vl.generate(image, final_prompt)
+
         # Step 1: Generate image with Qwen that has a rectangle drawn around the object
         generated_image = self.qwen.generate(
             image=image,
@@ -130,6 +147,7 @@ class QwenSAM3Pipeline(BasePipeline):
         guidance_scale: float = 4.0,
         generator_seed: Optional[int] = None,
         rectangle_prompt: str = "bright red rectangle",
+        rewrite_prompt: bool = True,
         **kwargs,
     ) -> List[List[Dict]]:
         """
@@ -142,6 +160,7 @@ class QwenSAM3Pipeline(BasePipeline):
             guidance_scale: Guidance scale for Qwen
             generator_seed: Seed for Qwen
             rectangle_prompt: Prompt for detecting the rectangle
+            rewrite_prompt: Whether to rewrite the prompt using Qwen3-VL
             **kwargs: Additional arguments
 
         Returns:
@@ -155,6 +174,20 @@ class QwenSAM3Pipeline(BasePipeline):
 
         # Convert all images to PIL
         pil_images = [load_image(img) for img in images]
+
+        # Step 0: Batch rewrite prompts
+        if rewrite_prompt:
+            # Construct full prompts for rewriting
+            rewriting_prompts = []
+            for p in text_prompts:
+                if "{prompt}" in REWRITE_PROMPT:
+                    rewriting_prompts.append(REWRITE_PROMPT.format(prompt=p))
+                else:
+                    rewriting_prompts.append(f"{REWRITE_PROMPT}\nOriginal Prompt: {p}")
+
+            text_prompts = self.qwen3vl.generate(pil_images, rewriting_prompts)
+            if isinstance(text_prompts, str):
+                text_prompts = [text_prompts]
 
         # Step 1: Batch generate images with Qwen (this is the speedup)
         generated_images = self.qwen.generate(
