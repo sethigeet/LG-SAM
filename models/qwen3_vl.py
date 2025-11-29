@@ -53,6 +53,7 @@ class Qwen3VL:
         self.processor = AutoProcessor.from_pretrained(
             self.model_id, trust_remote_code=True
         )
+        self.processor.tokenizer.padding_side = "left"
 
         self._loaded = True
         print(f"{self.model_id} loaded on {self.device}")
