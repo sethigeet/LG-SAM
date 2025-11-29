@@ -7,6 +7,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
+import cv2
 import numpy as np
 import torch
 from PIL import Image
@@ -207,6 +208,140 @@ def match_predictions_to_ground_truth(
     return matches
 
 
+def visualize_result(
+    image: np.ndarray,
+    result: dict,
+    referring_sentence: str,
+    gt_poly: Polygon,
+    output_path: str,
+) -> None:
+    """
+    Visualize detection result with referring sentence in header.
+
+    Args:
+        image: Original image as BGR numpy array
+        result: Detection result dictionary
+        referring_sentence: The text prompt used for detection
+        gt_poly: Ground truth polygon
+        output_path: Path to save the visualization
+    """
+    # Create copy of image
+    vis_image = image.copy()
+
+    # Draw ground truth polygon (blue)
+    if gt_poly.is_valid:
+        try:
+            # Extract coordinates
+            if gt_poly.geom_type == "Polygon":
+                x, y = gt_poly.exterior.xy
+                points = np.array(list(zip(x, y)), dtype=np.int32)
+                cv2.polylines(
+                    vis_image, [points], isClosed=True, color=(255, 0, 0), thickness=2
+                )
+            elif gt_poly.geom_type == "MultiPolygon":
+                for poly in gt_poly.geoms:
+                    x, y = poly.exterior.xy
+                    points = np.array(list(zip(x, y)), dtype=np.int32)
+                    cv2.polylines(
+                        vis_image,
+                        [points],
+                        isClosed=True,
+                        color=(255, 0, 0),
+                        thickness=2,
+                    )
+        except Exception as e:
+            print(f"Error drawing GT polygon: {e}")
+
+    # Draw initial bbox (red)
+    x1, y1, x2, y2 = result["initial_bbox"]
+    cv2.rectangle(vis_image, (int(x1), int(y1)), (int(x2), int(y2)), (0, 0, 255), 2)
+
+    # Draw oriented bbox (green)
+    center_x, center_y, width, height, angle = result["oriented_bbox"]
+    rotated_rect = ((center_x, center_y), (width, height), angle)
+    box_points = cv2.boxPoints(rotated_rect)
+    box_points = np.int32(box_points)
+    cv2.drawContours(vis_image, [box_points], 0, (0, 255, 0), 2)
+
+    # Overlay mask
+    mask = result["mask"]
+    if mask is not None:
+        colored_mask = np.zeros_like(vis_image, dtype=np.uint8)
+        colored_mask[mask == 1] = [0, 255, 0]
+        vis_image = cv2.addWeighted(vis_image, 0.7, colored_mask, 0.3, 0)
+
+    # Add header with text and legend
+    header_height = 100
+    header = np.zeros((header_height, vis_image.shape[1], 3), dtype=np.uint8)
+
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    font_scale = 0.7
+    font_thickness = 2
+
+    # Dynamic font scale for referring sentence
+    target_width = vis_image.shape[1] - 20  # 10px padding on each side
+    text_size = cv2.getTextSize(referring_sentence, font, font_scale, font_thickness)[0]
+
+    if text_size[0] > target_width:
+        font_scale = font_scale * (target_width / text_size[0])
+
+    # 1. Draw referring sentence
+    cv2.putText(
+        header,
+        referring_sentence,
+        (10, 40),
+        font,
+        font_scale,
+        (255, 255, 255),
+        font_thickness,
+    )
+
+    # 2. Draw Legend
+    legend_font_scale = 0.5
+    legend_thickness = 1
+
+    # Ground Truth - Blue (255, 0, 0)
+    cv2.rectangle(header, (10, 60), (30, 80), (255, 0, 0), -1)
+    cv2.putText(
+        header,
+        "Ground Truth",
+        (40, 75),
+        font,
+        legend_font_scale,
+        (255, 255, 255),
+        legend_thickness,
+    )
+
+    # Initial Box - Red (0, 0, 255)
+    cv2.rectangle(header, (160, 60), (180, 80), (0, 0, 255), -1)
+    cv2.putText(
+        header,
+        "Initial Box",
+        (190, 75),
+        font,
+        legend_font_scale,
+        (255, 255, 255),
+        legend_thickness,
+    )
+
+    # Prediction - Green (0, 255, 0)
+    cv2.rectangle(header, (290, 60), (310, 80), (0, 255, 0), -1)
+    cv2.putText(
+        header,
+        "Prediction",
+        (320, 75),
+        font,
+        legend_font_scale,
+        (255, 255, 255),
+        legend_thickness,
+    )
+
+    # Stack header and image
+    final_image = np.vstack([header, vis_image])
+
+    cv2.imwrite(output_path, final_image)
+
+
 def process_annotation_batch(
     ann_file_paths: List[str],
     images_dir: str,
@@ -215,6 +350,7 @@ def process_annotation_batch(
     text_threshold: float,
     progress_counter: Optional[Any] = None,
     batch_size: int = 4,
+    viz_dir: Optional[str] = None,
 ) -> List[Tuple[str, List[float]]]:
     """
     Process a batch of annotation files using batched inference.
@@ -227,11 +363,15 @@ def process_annotation_batch(
         text_threshold: Confidence threshold for text matching
         progress_counter: Shared counter for progress tracking
         batch_size: Number of image-prompt pairs to process in parallel
+        viz_dir: Directory to save visualizations (optional)
 
     Returns:
         List of tuples (annotation_filename, list_of_ious)
     """
     images_path = Path(images_dir)
+
+    if viz_dir:
+        Path(viz_dir).mkdir(parents=True, exist_ok=True)
 
     # Set CUDA device for this process
     if torch.cuda.is_available():
@@ -249,7 +389,7 @@ def process_annotation_batch(
     # Buffers for batch processing
     batch_images = []
     batch_prompts = []
-    batch_metadata = []  # (ann_filename, gt_poly)
+    batch_metadata = []  # (ann_filename, gt_poly, referring_sentence, obj_idx)
 
     def flush_batch():
         if not batch_images:
@@ -264,7 +404,7 @@ def process_annotation_batch(
 
             # Process results
             for i, detection_results in enumerate(batch_results):
-                ann_filename, gt_poly = batch_metadata[i]
+                ann_filename, gt_poly, referring_sentence, obj_idx = batch_metadata[i]
 
                 if ann_filename not in results:
                     results[ann_filename] = []
@@ -281,6 +421,25 @@ def process_annotation_batch(
                 corners = oriented_bbox_to_corners(
                     center_x, center_y, width, height, angle
                 )
+
+                if viz_dir:
+                    try:
+                        # Convert PIL image to cv2 (BGR)
+                        pil_img = batch_images[i]
+                        cv2_img = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
+
+                        output_filename = f"{Path(ann_filename).stem}_{obj_idx}.png"
+                        output_path = str(Path(viz_dir) / output_filename)
+
+                        visualize_result(
+                            cv2_img,
+                            best_result,
+                            referring_sentence,
+                            gt_poly,
+                            output_path,
+                        )
+                    except Exception as e:
+                        print(f"Error visualizing result: {e}")
 
                 try:
                     pred_poly = Polygon(corners)
@@ -333,7 +492,7 @@ def process_annotation_batch(
         # Flag to track if we processed this file
         file_processed = False
 
-        for obj in ann_data.get("objects", []):
+        for obj_idx, obj in enumerate(ann_data.get("objects", [])):
             referring_sentence = obj.get("referring_sentence", "")
             if not referring_sentence:
                 continue
@@ -352,7 +511,7 @@ def process_annotation_batch(
             # Add to batch
             batch_images.append(image)  # Use loaded PIL image
             batch_prompts.append(referring_sentence)
-            batch_metadata.append((ann_file.name, gt_poly))
+            batch_metadata.append((ann_file.name, gt_poly, referring_sentence, obj_idx))
             file_processed = True
 
             if len(batch_images) >= batch_size:
@@ -376,6 +535,7 @@ def test_pipeline_on_vrsbench(
     num_workers_per_gpu: int = 2,
     num_images: Optional[int] = None,
     batch_size: int = 4,
+    viz_dir: Optional[str] = None,
 ) -> float:
     """
     Test the pipeline on vrsbench data and calculate mean IoU with parallel processing.
@@ -388,6 +548,7 @@ def test_pipeline_on_vrsbench(
         num_gpus: Number of GPUs to use (None = auto-detect)
         num_workers_per_gpu: Number of worker processes per GPU
         batch_size: Batch size for inference
+        viz_dir: Directory to save visualizations
 
     Returns:
         Mean IoU score
@@ -407,6 +568,10 @@ def test_pipeline_on_vrsbench(
         annotation_files = random.sample(annotation_files, num_images)
 
     print(f"Found {len(annotation_files)} annotation files")
+
+    if viz_dir:
+        print(f"Saving visualizations to {viz_dir}")
+        Path(viz_dir).mkdir(parents=True, exist_ok=True)
 
     # Detect available GPUs
     if torch.cuda.is_available():
@@ -450,6 +615,7 @@ def test_pipeline_on_vrsbench(
                         box_threshold,
                         text_threshold,
                         batch_size,
+                        viz_dir,
                     )
                 )
 
@@ -477,6 +643,7 @@ def test_pipeline_on_vrsbench(
             box_thresh,
             text_thresh,
             batch_size_arg,
+            viz_dir_arg,
         ) = task
         tasks_with_progress.append(
             (
@@ -487,6 +654,7 @@ def test_pipeline_on_vrsbench(
                 text_thresh,
                 progress_counter,
                 batch_size_arg,
+                viz_dir_arg,
             )
         )
 
@@ -620,6 +788,12 @@ if __name__ == "__main__":
         default=4,
         help="Batch size for inference (default: 4)",
     )
+    parser.add_argument(
+        "--viz_dir",
+        type=str,
+        default=None,
+        help="Directory to save visualizations (default: None, no visualization)",
+    )
 
     args = parser.parse_args()
 
@@ -649,6 +823,7 @@ if __name__ == "__main__":
         num_workers_per_gpu=args.num_workers_per_gpu,
         num_images=args.num_images,
         batch_size=args.batch_size,
+        viz_dir=args.viz_dir,
     )
 
     print(f"\nFinal Mean IoU: {mean_iou:.4f}")
