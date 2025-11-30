@@ -18,7 +18,13 @@ class QwenImageEditGenerator:
             device: Device to run on ('cuda', 'cpu', or None for auto-detection)
         """
         self.device = (
-            device if device else ("cuda" if torch.cuda.is_available() else "cpu")
+            device
+            if device
+            else (
+                torch.device("cuda")
+                if torch.cuda.is_available()
+                else torch.device("cpu")
+            )
         )
         self._loaded = False
 
@@ -30,9 +36,12 @@ class QwenImageEditGenerator:
         print("Loading Qwen-Image-Edit model...")
 
         # Initialize pipeline with bfloat16
-        self.pipeline = QwenImageEditPipeline.from_pretrained("Qwen/Qwen-Image-Edit")
-        self.pipeline.to(torch.bfloat16)
-        self.pipeline.to(self.device)
+        self.pipeline = QwenImageEditPipeline.from_pretrained(
+            "Qwen/Qwen-Image-Edit",
+            device_map="cuda",
+            torch_dtype=torch.bfloat16,
+        )
+        self.pipeline.set_progress_bar_config(disable=True)
 
         self._loaded = True
         print(f"Qwen-Image-Edit model loaded on {self.device}")
@@ -83,10 +92,9 @@ class QwenImageEditGenerator:
 
         # Augment the prompts
         augmented_prompts = [
-            f"Draw a bright red rectangle around the object described below: {p}."
+            f"Draw a bright red rectangle around {p}. Make sure you draw a the rectangle only around the object described in the prompt and that you only draw a single rectangle."
             for p in prompts
         ]
-        print("Augmented prompts:", augmented_prompts)
 
         # Create generator with seed if provided
         if generator_seed is not None:
@@ -94,7 +102,6 @@ class QwenImageEditGenerator:
         else:
             generator = torch.Generator(device=self.device)
 
-        print("Generating images...")
         inputs = {
             "prompt": augmented_prompts,
             "image": images,
@@ -106,8 +113,6 @@ class QwenImageEditGenerator:
         with torch.inference_mode():
             output = self.pipeline(**inputs)
             generated_images = output.images
-
-        print("Generated images:", generated_images)
 
         # Return list if batch input, else single image
         if is_batch or (isinstance(prompt, list) and len(prompt) > 1):

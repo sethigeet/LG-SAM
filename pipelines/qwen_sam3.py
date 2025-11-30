@@ -44,8 +44,9 @@ class QwenSAM3Pipeline(BasePipeline):
                 self.qwen.load()
             if hasattr(self, "sam3") and hasattr(self.sam3, "load"):
                 self.sam3.load()
-            if hasattr(self, "qwen3vl") and hasattr(self.qwen3vl, "load"):
-                self.qwen3vl.load()
+            # Do not load Qwen3-VL eagerly as it is optional
+            # if hasattr(self, "qwen3vl") and hasattr(self.qwen3vl, "load"):
+            #     self.qwen3vl.load()
             self._models_loaded = True
 
     def _detect_objects(
@@ -189,14 +190,17 @@ class QwenSAM3Pipeline(BasePipeline):
             if isinstance(text_prompts, str):
                 text_prompts = [text_prompts]
 
-        # Step 1: Batch generate images with Qwen (this is the speedup)
-        generated_images = self.qwen.generate(
-            image=pil_images,
-            prompt=text_prompts,
-            num_inference_steps=num_inference_steps,
-            guidance_scale=guidance_scale,
-            generator_seed=generator_seed,
-        )
+        # Step 1: Generate images with Qwen (qwen image doesn't support batch generation)
+        generated_images = []
+        for pil_image, text_prompt in zip(pil_images, text_prompts):
+            generated_image = self.qwen.generate(
+                image=pil_image,
+                prompt=text_prompt,
+                num_inference_steps=num_inference_steps,
+                guidance_scale=guidance_scale,
+                generator_seed=generator_seed,
+            )
+            generated_images.append(generated_image)
 
         # If only one image was generated (edge case handling in generate), wrap it
         if not isinstance(generated_images, list):
@@ -255,6 +259,11 @@ class QwenSAM3Pipeline(BasePipeline):
             results = self._create_result_dicts(
                 bboxes, masks, scores, oriented_bboxes, confidence_maps
             )
+
+            # Attach generated image to each result
+            for res in results:
+                res["generated_image"] = generated_image
+
             results_batch.append(results)
 
         return results_batch

@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 import torch
 from PIL import Image
-from shapely.geometry import Polygon
+from shapely.geometry import Polygon, box
 from tqdm import tqdm
 
 from pipelines.qwen_sam3 import QwenSAM3Pipeline
@@ -254,7 +254,7 @@ def visualize_result(
 
     # Draw initial bbox (red)
     x1, y1, x2, y2 = result["initial_bbox"]
-    cv2.rectangle(vis_image, (int(x1), int(y1)), (int(x2), int(y2)), (0, 0, 255), 2)
+    cv2.rectangle(vis_image, (int(x1), int(y1)), (int(x2), int(y2)), (0, 255, 255), 2)
 
     # Draw oriented bbox (green)
     center_x, center_y, width, height, angle = result["oriented_bbox"]
@@ -312,8 +312,8 @@ def visualize_result(
         legend_thickness,
     )
 
-    # Initial Box - Red (0, 0, 255)
-    cv2.rectangle(header, (160, 60), (180, 80), (0, 0, 255), -1)
+    # Initial Box - Yellow (0, 255, 255)
+    cv2.rectangle(header, (160, 60), (180, 80), (0, 255, 255), -1)
     cv2.putText(
         header,
         "Initial Box",
@@ -427,8 +427,18 @@ def process_annotation_batch(
 
                 if viz_dir:
                     try:
+                        # Use generated image if available, otherwise original
+                        if "generated_image" in best_result:
+                            pil_img = best_result["generated_image"]
+                            # Resize to match original image size to ensure annotations align
+                            if pil_img.size != batch_images[i].size:
+                                pil_img = pil_img.resize(
+                                    batch_images[i].size, Image.BILINEAR
+                                )
+                        else:
+                            pil_img = batch_images[i]
+
                         # Convert PIL image to cv2 (BGR)
-                        pil_img = batch_images[i]
                         cv2_img = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
 
                         output_filename = f"{Path(ann_filename).stem}_{obj_idx}.png"
@@ -446,9 +456,18 @@ def process_annotation_batch(
 
                 try:
                     pred_poly = Polygon(corners)
+
+                    # Calculate initial box IoU
+                    initial_iou = 0.0
+                    if "initial_bbox" in best_result:
+                        x1, y1, x2, y2 = best_result["initial_bbox"]
+                        initial_poly = box(x1, y1, x2, y2)
+                        if initial_poly.is_valid and initial_poly.area > 0:
+                            initial_iou = polygon_iou(initial_poly, gt_poly)
+
                     if pred_poly.is_valid and pred_poly.area > 0:
                         iou = polygon_iou(pred_poly, gt_poly)
-                        results[ann_filename].append(iou)
+                        results[ann_filename].append((iou, initial_iou))
                 except Exception:
                     continue
 
@@ -614,8 +633,18 @@ def process_annotation_objects_batch(
 
                 if viz_dir:
                     try:
+                        # Use generated image if available, otherwise original
+                        if "generated_image" in best_result:
+                            pil_img = best_result["generated_image"]
+                            # Resize to match original image size to ensure annotations align
+                            if pil_img.size != batch_images[i].size:
+                                pil_img = pil_img.resize(
+                                    batch_images[i].size, Image.BILINEAR
+                                )
+                        else:
+                            pil_img = batch_images[i]
+
                         # Convert PIL image to cv2 (BGR)
-                        pil_img = batch_images[i]
                         cv2_img = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
 
                         output_filename = f"{ann_identifier}_{obj_idx}.png"
@@ -633,9 +662,18 @@ def process_annotation_objects_batch(
 
                 try:
                     pred_poly = Polygon(corners)
+
+                    # Calculate initial box IoU
+                    initial_iou = 0.0
+                    if "initial_bbox" in best_result:
+                        x1, y1, x2, y2 = best_result["initial_bbox"]
+                        initial_poly = box(x1, y1, x2, y2)
+                        if initial_poly.is_valid and initial_poly.area > 0:
+                            initial_iou = polygon_iou(initial_poly, gt_poly)
+
                     if pred_poly.is_valid and pred_poly.area > 0:
                         iou = polygon_iou(pred_poly, gt_poly)
-                        results[ann_identifier].append(iou)
+                        results[ann_identifier].append((iou, initial_iou))
                 except Exception:
                     continue
 
@@ -1003,20 +1041,33 @@ def test_pipeline_on_vrsbench(
             pbar.close()
 
     # Print summary
-    for ann_filename, image_ious in sorted(results_dict.items()):
+    for ann_filename, image_results in sorted(results_dict.items()):
+        if not image_results:
+            continue
+
+        # Unpack results
+        results_arr = np.array(image_results)
+        mean_final = np.mean(results_arr[:, 0])
+        mean_initial = np.mean(results_arr[:, 1])
+
         print(
-            f"{ann_filename}: {len(image_ious)} objects matched, "
-            f"mean IoU: {np.mean(image_ious):.4f}"
+            f"{ann_filename}: {len(image_results)} objects matched, "
+            f"mean IoU: {mean_final:.4f}, mean Initial IoU: {mean_initial:.4f}"
         )
 
     if len(all_ious) == 0:
         print("Warning: No IoU values computed!")
         return 0.0
 
-    mean_iou = np.mean(all_ious)
-    print(f"\nOverall: {len(all_ious)} matched detections, Mean IoU: {mean_iou:.4f}")
+    all_results_arr = np.array(all_ious)
+    mean_final_iou = np.mean(all_results_arr[:, 0])
+    mean_initial_iou = np.mean(all_results_arr[:, 1])
 
-    return mean_iou
+    print(f"\nOverall: {len(all_ious)} matched detections")
+    print(f"Mean Initial IoU: {mean_initial_iou:.4f}")
+    print(f"Mean Final IoU: {mean_final_iou:.4f}")
+
+    return mean_final_iou
 
 
 if __name__ == "__main__":
@@ -1072,7 +1123,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--num_workers_per_gpu",
         type=int,
-        default=2,
+        default=1,
         help="Number of worker processes per GPU (default: 2)",
     )
     parser.add_argument(

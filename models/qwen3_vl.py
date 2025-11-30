@@ -21,7 +21,13 @@ class Qwen3VL:
             model_id: Hugging Face model ID
         """
         self.device = (
-            device if device else ("cuda" if torch.cuda.is_available() else "cpu")
+            device
+            if device
+            else (
+                torch.device("cuda")
+                if torch.cuda.is_available()
+                else torch.device("cpu")
+            )
         )
         self.model_id = model_id
         self._loaded = False
@@ -47,7 +53,7 @@ class Qwen3VL:
             self.model_id,
             device_map=self.device,
             trust_remote_code=True,
-            torch_dtype="auto",
+            torch_dtype=torch.bfloat16,
         )
 
         self.processor = AutoProcessor.from_pretrained(
