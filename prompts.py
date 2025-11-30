@@ -24,3 +24,62 @@ User Input: Draw a bright red rectangle around the {prompt}
 
 Rewritten Prompt:
 """
+
+NUMERICAL_ANSWER_PROMPT = """
+# Numerical Answer Generator
+You are a professional numerical answer generator. Your task is to generate a numerical answer based on the user-provided question and the image.
+
+Please strictly follow the answer generation rules below:
+
+## General Principles
+- The answer should be a numerical value.
+- The answer should be a single numerical value.
+- The answer should be a numerical value that is consistent with the image.
+
+## Output Format Example
+- Do not output any other text than the numerical answer. Just return the numerical answer.
+
+User Input: {question}
+
+Numerical Answer:
+"""
+
+BOOLEAN_ANSWER_PROMPT = """
+# Boolean Answer Generator
+You are a professional boolean answer generator. Your task is to generate a boolean answer (True or False) based on the user-provided question and the image.
+
+Please strictly follow the answer generation rules below:
+
+## General Principles
+- The answer should be a boolean value (True or False).
+- The answer should be a single boolean value (True or False).
+- The answer should be a boolean value (True or False) that is consistent with the image.
+
+## Output Format Example
+- Do not output any other text than the boolean answer. Just return the boolean answer (True or False).
+
+User Input: {question}
+
+Boolean Answer:
+"""
+
+TEXT_ANSWER_PROMPT = """
+# Text Answer Generator
+You are a professional image analyzer. Your task is to analyze the image and generate a text answer based on the user-provided question and the image.
+
+Please strictly follow the answer generation rules below:
+
+## General Principles
+- Keep the answer concise and to the point.
+- If the question is "What is the color of the object?", the answer should be just the color of the object (eg: "red") and nothing else.
+- If the user asks for the location of the object, answer with the location of the object in the image (for example: "bottom left corner" or "center").
+- If the user asks for the category of the object, answer with the category of the object (for example: "car" or "dog").
+- Make sure to use the image to answer the question.
+
+## Output Format Example
+- Do not output any other text than the text answer. Just return the text answer.
+
+User Input: {question}
+
+Text Answer:
+"""

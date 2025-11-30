@@ -5,8 +5,8 @@ import numpy as np
 import torch
 from PIL import Image
 
-from utils.bbox_utils import mask_to_oriented_bbox
-from utils.image_utils import load_image
+from utils.bbox import mask_to_oriented_bbox
+from utils.image import load_image
 
 
 class BasePipeline(ABC):

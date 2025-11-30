@@ -8,8 +8,8 @@ from models.flux2 import Flux2Generator
 from models.qwen3_vl import Qwen3VL
 from models.sam3 import SAM3Segmenter
 from pipelines.base import BasePipeline
-from utils.bbox_utils import mask_to_bbox
-from utils.image_utils import load_image
+from utils.bbox import mask_to_bbox
+from utils.image import load_image
 
 
 class Flux2SAM3Pipeline(BasePipeline):

@@ -9,8 +9,8 @@ from models.qwen_image_edit import QwenImageEditGenerator
 from models.sam3 import SAM3Segmenter
 from pipelines.base import BasePipeline
 from prompts import REWRITE_PROMPT
-from utils.bbox_utils import mask_to_bbox
-from utils.image_utils import load_image
+from utils.bbox import mask_to_bbox
+from utils.image import load_image
 
 
 class QwenSAM3Pipeline(BasePipeline):

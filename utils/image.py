@@ -2,6 +2,7 @@
 
 from typing import List, Tuple, Union
 
+import cv2
 import matplotlib
 import numpy as np
 import torch
@@ -128,3 +129,29 @@ def overlay_masks(image: Image.Image, masks: torch.Tensor) -> Image.Image:
         overlay.putalpha(alpha)
         image = Image.alpha_composite(image, overlay)
     return image
+
+
+def remove_haziness(image: Image.Image) -> Image.Image:
+    """
+    Remove haziness from an image.
+
+    Args:
+        image: PIL Image
+
+    Returns:
+        PIL Image with haziness removed
+    """
+
+    # Apply contrast-limited adaptive histogram equalization (CLAHE)
+    lab = cv2.cvtColor(np.array(image.convert("RGB")), cv2.COLOR_RGB2LAB)
+    l, a, b = cv2.split(lab)
+    clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
+    cl = clahe.apply(l)
+    limg = cv2.merge((cl, a, b))
+    clahe_img = cv2.cvtColor(limg, cv2.COLOR_LAB2RGB)
+
+    # Optional sharpening
+    sharp = cv2.GaussianBlur(clahe_img, (0, 0), 3)
+    sharp = cv2.addWeighted(clahe_img, 1.6, sharp, -0.6, 0)
+
+    return Image.fromarray(sharp)
