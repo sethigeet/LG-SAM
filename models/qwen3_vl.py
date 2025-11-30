@@ -2,7 +2,61 @@ from typing import List, Optional, Union
 
 import torch
 from PIL import Image
-from transformers import AutoModelForCausalLM, AutoProcessor
+from transformers import (
+    AutoModelForCausalLM,
+    AutoProcessor,
+    LogitsProcessor,
+    LogitsProcessorList,
+)
+
+
+class ThinkingBudgetLogitsProcessor(LogitsProcessor):
+    def __init__(self, tokenizer, budget: int):
+        """
+        :param tokenizer: The model's tokenizer
+        :param budget: The maximum number of tokens allowed inside the <think> block
+        """
+        self.budget = budget
+
+        self.start_token_id = tokenizer.convert_tokens_to_ids("<think>")
+        self.end_token_id = tokenizer.convert_tokens_to_ids("</think>")
+
+        if self.start_token_id is None or self.end_token_id is None:
+            raise ValueError(
+                "The tokenizer does not recognize <think> or </think> tokens."
+            )
+
+    def __call__(
+        self, input_ids: torch.LongTensor, scores: torch.FloatTensor
+    ) -> torch.FloatTensor:
+        for i, seq in enumerate(input_ids):
+            # Find the positions of all <think> and </think> tokens
+            start_indices = (seq == self.start_token_id).nonzero(as_tuple=True)[0]
+            end_indices = (seq == self.end_token_id).nonzero(as_tuple=True)[0]
+
+            # Check if we are currently "thinking"
+            # We are thinking if we have a start token, and the number of end tokens
+            # is less than the number of start tokens (meaning the last one is open)
+            is_thinking = len(start_indices) > 0 and len(end_indices) < len(
+                start_indices
+            )
+
+            if is_thinking:
+                # Get the index of the most recent <think> token
+                last_start_index = start_indices[-1].item()
+
+                # Calculate how many tokens have been generated since <think>
+                # (current length - position of start token)
+                current_thought_length = seq.shape[0] - last_start_index
+
+                # 4. If over budget, Force the End Token
+                if current_thought_length >= self.budget:
+                    # Set all scores to -infinity
+                    scores[i, :] = -float("inf")
+                    # Set the end token score to 0 (which becomes probability 1.0 after softmax)
+                    scores[i, self.end_token_id] = 0
+
+        return scores
 
 
 class Qwen3VL:
@@ -11,7 +65,7 @@ class Qwen3VL:
     def __init__(
         self,
         device: Optional[Union[torch.device, str]] = None,
-        model_id: str = "Qwen/Qwen3-VL-30B-A3B-Instruct",
+        model_id: str = "Qwen/Qwen3-VL-30B-A3B-Thinking",
     ):
         """
         Initialize Qwen3-VL.
@@ -68,7 +122,8 @@ class Qwen3VL:
         self,
         image: Union[Image.Image, List[Image.Image]],
         prompt: Union[str, List[str]],
-        max_new_tokens: int = 512,
+        max_new_tokens: int = 256,
+        max_thinking_tokens: int = 1024,
     ) -> Union[str, List[str]]:
         """
         Generate text based on image and prompt using Qwen3-VL.
@@ -123,9 +178,17 @@ class Qwen3VL:
             padding=True,
         ).to(self.model.device)
 
+        budget_processor = ThinkingBudgetLogitsProcessor(
+            self.processor.tokenizer, budget=max_thinking_tokens
+        )
+
         # Generate
         with torch.inference_mode():
-            generated_ids = self.model.generate(**inputs, max_new_tokens=max_new_tokens)
+            generated_ids = self.model.generate(
+                **inputs,
+                max_new_tokens=max_new_tokens + max_thinking_tokens,
+                logits_processor=LogitsProcessorList([budget_processor]),
+            )
 
         # Decode
         generated_ids_trimmed = [

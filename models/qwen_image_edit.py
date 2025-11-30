@@ -50,7 +50,7 @@ class QwenImageEditGenerator:
         self,
         image: Image.Image,
         prompt: str,
-        num_inference_steps: int = 10,
+        num_inference_steps: int = 40,
         true_cfg_scale: float = 4.0,
         guidance_scale: float = 1.0,
         generator_seed: int = 0,

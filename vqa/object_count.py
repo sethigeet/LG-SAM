@@ -52,6 +52,7 @@ for i in tqdm(range(0, len(batch_items), BATCH_SIZE)):
     batch = batch_items[i : i + BATCH_SIZE]
     answers = batch_generate(batch)
     for (qa, _), answer in zip(batch, answers):
+        answer = answer.strip().split("\n")[-1].strip()
         if answer.isnumeric():
             qa["our_answer"] = int(answer)
         else:
