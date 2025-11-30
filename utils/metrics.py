@@ -26,7 +26,7 @@ class BertBleuCalculator:
             sentence,
             return_tensors="pt",
             add_special_tokens=False,  # Avoiding [CLS] [SEP] for pure n-gram matching
-        )
+        ).to(self.device)
         with torch.no_grad():
             outputs = self.model(**inputs)
 
@@ -46,7 +46,7 @@ class BertBleuCalculator:
         for i in range(num_tokens - n + 1):
             segment = embeddings[i : i + n]
             phrase_embedding = torch.mean(segment, dim=0)
-            ngram_embeddings.append(phrase_embedding.numpy())
+            ngram_embeddings.append(phrase_embedding.cpu().numpy())
 
         return ngram_embeddings
 
@@ -79,8 +79,8 @@ def bert_bleu_score(candidate_sentence, reference_sentence, N=4, alpha=0.5):
     c_tokens, c_emb = bert_blue_calculator.get_embeddings(candidate_sentence)
     r_tokens, r_emb = bert_blue_calculator.get_embeddings(reference_sentence)
 
-    Lc = len(c_tokens)
-    Lr = len(r_tokens)
+    Lc = len(candidate_sentence.split(" "))
+    Lr = len(reference_sentence.split(" "))
 
     if Lc == 0 or Lr == 0:
         return 0.0
