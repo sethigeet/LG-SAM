@@ -101,8 +101,8 @@ class BasePipeline(ABC):
                 x1, y1, x2, y2 = bbox
                 center_x = (x1 + x2) / 2.0
                 center_y = (y1 + y2) / 2.0
-                width = x2 - x1
-                height = y2 - y1
+                width = abs(x2 - x1)
+                height = abs(y2 - y1)
                 oriented_bbox = (center_x, center_y, width, height, 0.0)
 
             oriented_bboxes_list.append(oriented_bbox)

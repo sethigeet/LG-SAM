@@ -3,6 +3,7 @@ import multiprocessing as mp
 import random
 import threading
 import time
+import traceback
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
@@ -14,7 +15,7 @@ from PIL import Image
 from shapely.geometry import Polygon, box
 from tqdm import tqdm
 
-from pipelines.qwen_sam3 import QwenSAM3Pipeline
+from pipelines.remotesam_sam3 import RemoteSAMSAM3Pipeline
 
 
 def oriented_bbox_to_corners(
@@ -252,13 +253,13 @@ def visualize_result(
         except Exception as e:
             print(f"Error drawing GT polygon: {e}")
 
-    # Draw initial bbox (red)
+    # Draw initial bbox (yellow)
     x1, y1, x2, y2 = result["initial_bbox"]
     cv2.rectangle(vis_image, (int(x1), int(y1)), (int(x2), int(y2)), (0, 255, 255), 2)
 
     # Draw oriented bbox (green)
     center_x, center_y, width, height, angle = result["oriented_bbox"]
-    rotated_rect = ((center_x, center_y), (width, height), angle)
+    rotated_rect = ((int(center_x), int(center_y)), (int(width), int(height)), angle)
     box_points = cv2.boxPoints(rotated_rect)
     box_points = np.int32(box_points)
     cv2.drawContours(vis_image, [box_points], 0, (0, 255, 0), 2)
@@ -383,7 +384,7 @@ def process_annotation_batch(
         device = "cpu"
 
     # Initialize pipeline for this GPU (load once for the batch)
-    pipeline = QwenSAM3Pipeline(device=device)
+    pipeline = RemoteSAMSAM3Pipeline(device=device)
     pipeline.load_models()
 
     results = {}  # Map filename to list of IOUs
@@ -472,7 +473,7 @@ def process_annotation_batch(
                     continue
 
         except Exception as e:
-            print(f"Error in batch processing: {e}")
+            print(f"Error in batch processing: {e}\n{traceback.format_exc()}")
         finally:
             # Clear buffers
             batch_images.clear()
@@ -589,7 +590,7 @@ def process_annotation_objects_batch(
         device = "cpu"
 
     # Initialize pipeline for this GPU (load once for the batch)
-    pipeline = QwenSAM3Pipeline(device=device)
+    pipeline = RemoteSAMSAM3Pipeline(device=device)
     pipeline.load_models()
 
     results = {}  # Map identifier to list of IOUs
@@ -678,7 +679,7 @@ def process_annotation_objects_batch(
                     continue
 
         except Exception as e:
-            print(f"Error in batch processing: {e}")
+            print(f"Error in batch processing: {e}\n{traceback.format_exc()}")
         finally:
             # Clear buffers
             batch_images.clear()
