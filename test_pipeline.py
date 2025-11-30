@@ -996,7 +996,7 @@ def test_pipeline_on_vrsbench(
             future_to_task[future] = task
 
         # Create progress bar that updates based on shared counter
-        pbar = tqdm(total=total_items, desc="Processing images", unit="image")
+        pbar = tqdm(total=total_items, desc="Processing batches", unit="batch")
         last_count = 0
         stop_polling = threading.Event()
 

@@ -1,9 +1,9 @@
 """Qwen-Image-Edit generator using diffusers."""
 
-from typing import List, Optional, Union
+from typing import Optional, Union
 
 import torch
-from diffusers import QwenImageEditPipeline
+from diffusers import QwenImageEditPlusPipeline
 from PIL import Image
 
 
@@ -36,8 +36,8 @@ class QwenImageEditGenerator:
         print("Loading Qwen-Image-Edit model...")
 
         # Initialize pipeline with bfloat16
-        self.pipeline = QwenImageEditPipeline.from_pretrained(
-            "Qwen/Qwen-Image-Edit",
+        self.pipeline = QwenImageEditPlusPipeline.from_pretrained(
+            "Qwen/Qwen-Image-Edit-2509",
             device_map="cuda",
             torch_dtype=torch.bfloat16,
         )
@@ -48,12 +48,13 @@ class QwenImageEditGenerator:
 
     def generate(
         self,
-        image: Union[Image.Image, List[Image.Image]],
-        prompt: Union[str, List[str]],
-        num_inference_steps: int = 50,
-        guidance_scale: float = 4.0,
-        generator_seed: Optional[int] = None,
-    ) -> Union[Image.Image, List[Image.Image]]:
+        image: Image.Image,
+        prompt: str,
+        num_inference_steps: int = 10,
+        true_cfg_scale: float = 4.0,
+        guidance_scale: float = 1.0,
+        generator_seed: int = 0,
+    ) -> Image.Image:
         """
         Generate an image with a rectangle drawn around the object described in the prompt.
 
@@ -70,31 +71,17 @@ class QwenImageEditGenerator:
         if not self._loaded:
             self.load()
 
-        # Handle batch input
-        is_batch = isinstance(image, list)
-        images = image if is_batch else [image]
-        prompts = prompt if isinstance(prompt, list) else [prompt]
-
-        if len(images) != len(prompts) and len(prompts) != 1:
-            # If we have multiple images but one prompt, replicate the prompt
-            if len(prompts) == 1:
-                prompts = prompts * len(images)
-            else:
-                raise ValueError(
-                    "Number of images and prompts must match, or provide a single prompt."
-                )
-        elif len(images) != len(prompts):
-            # This case handles if we have multiple prompts but one image
-            if len(images) == 1:
-                images = images * len(prompts)
-            else:
-                raise ValueError("Number of images and prompts must match.")
-
         # Augment the prompts
-        augmented_prompts = [
-            f"Draw a bright red rectangle around {p}. Make sure you draw a the rectangle only around the object described in the prompt and that you only draw a single rectangle."
-            for p in prompts
-        ]
+        augmented_prompt = f"Draw a single bright red outline rectangle around {prompt}. Make sure you draw a the rectangle only around the object described in the prompt and also make sure that you only draw a single rectangle. Do not draw any other rectangles or objects."
+        # augmented_prompt = f"""
+        # # General Instructions
+        # - Make sure you draw a the rectangle only around the object described in the prompt
+        # - Make sure that you only draw a single rectangle. You will be penalized if you draw more than 1 rectangle.
+        # - Make sure you only draw the boundary of the rectangle and don't fill it in.
+        # - I will die if you don't follow these instructions.
+
+        # User Input: {prompt}.
+        # """
 
         # Create generator with seed if provided
         if generator_seed is not None:
@@ -103,18 +90,16 @@ class QwenImageEditGenerator:
             generator = torch.Generator(device=self.device)
 
         inputs = {
-            "prompt": augmented_prompts,
-            "image": images,
+            "prompt": augmented_prompt,
+            "image": [image],
             "generator": generator,
             "num_inference_steps": num_inference_steps,
-            "true_cfg_scale": guidance_scale,
-            "negative_prompt": [" "] * len(images),
+            "true_cfg_scale": true_cfg_scale,
+            # "guidance_scale": guidance_scale,
+            "negative_prompt": "Multiple rectangles.",
         }
         with torch.inference_mode():
             output = self.pipeline(**inputs)
             generated_images = output.images
 
-        # Return list if batch input, else single image
-        if is_batch or (isinstance(prompt, list) and len(prompt) > 1):
-            return generated_images
         return generated_images[0]
