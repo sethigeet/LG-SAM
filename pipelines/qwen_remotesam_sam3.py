@@ -112,6 +112,7 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
         rectangle_masks, rectangle_probs = self.sam3.segment_text_only(
             image=generated_image, text_prompt="bright red rectangle"
         )
+        rectangle_masks = [mask.astype(np.uint8) for mask in rectangle_masks]
 
         # Step 3: Process each image
         roi_bboxes = []
@@ -121,7 +122,7 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
         scale_y = h / gen_size[1] if gen_size[1] > 0 else 1.0
 
         for mask, prob in zip(rectangle_masks, rectangle_probs):
-            mask_bboxes = M2B(mask, prob, conf_threshold=0.01, box_type="hbb")
+            mask_bboxes = M2B(mask, prob, box_type="hbb")
             for bbox in mask_bboxes:
                 x1, y1, x2, y2, _ = bbox
                 x1_scaled = int(x1 * scale_x)
@@ -130,7 +131,6 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
                 y2_scaled = int(y2 * scale_y)
                 roi_bboxes.append([x1_scaled, y1_scaled, x2_scaled, y2_scaled])
 
-        print("roi_bboxes", roi_bboxes)
         if not roi_bboxes:
             roi_bboxes = [[0, 0, w, h]]
 
@@ -167,15 +167,29 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
 
             # NOTE: We assume that each cropped region can have at max one object
 
+            mask = None
+            prob = None
+
             # Use SAM3 for small crops (< 20% of original), else use RemoteSAM
-            if crop_percentage < 0.20:
+            if crop_percentage < 0.10:
                 # Use SAM3 for small crops
-                masks, probs = self.sam3.segment_text_only(
+                masks, probs, scores = self.sam3.segment_text_only(
                     image=cropped_image,
-                    text_prompt=text_prompt,
+                    text_prompt=text_prompt.replace("right", "")
+                    .replace("left", "")
+                    .replace("top", "")
+                    .replace("bottom", "")
+                    .replace("center", "")
+                    .replace("middle", "")
+                    .replace("-", "")
+                    .strip(),
+                    return_scores=True,
                 )
-                mask = masks[0]
-                prob = probs[0]
+                masks = masks.astype(np.uint8)
+                if len(masks) > 0:
+                    i = np.argmax(scores)
+                    mask = masks[i]
+                    prob = probs[i]
             else:
                 # Use RemoteSAM for larger crops
                 masks, probs = self.remotesam.remote_sam.referring_seg_batch(
@@ -183,20 +197,28 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
                     sentences=[text_prompt],
                     return_prob=True,
                 )
-                mask = masks[0]
-                prob = probs[0]
+                if len(masks) > 0:
+                    mask = masks[0]
+                    prob = probs[0]
 
-            assert mask.ndim == 2, "Mask should be 2D"
-            # # Ensure mask is 2D (squeeze might reduce dimensions for small crops)
-            # if mask.ndim == 1:
-            #     # Skip this ROI if mask is degenerate
-            #     continue
-            # elif mask.ndim > 2:
-            #     # Remove extra dimensions
-            #     mask = mask.squeeze()
-            #     prob = prob.squeeze()
-            #     if mask.ndim != 2:
-            #         continue
+            if len(masks) == 0:
+                res = {
+                    "initial_bbox": [roi_x1, roi_y1, roi_x2, roi_y2],
+                    "oriented_bbox": [
+                        (roi_x1 + roi_x2) / 2,
+                        (roi_y1 + roi_y2) / 2,
+                        roi_y2 - roi_y1,
+                        roi_x2 - roi_x1,
+                        -90.0,
+                    ],
+                    "score": 1.0,
+                    "mask": None,
+                    "generated_image": generated_image,
+                }
+                image_results.append(res)
+                continue
+
+            assert mask is not None and prob is not None
 
             # Get mask dimensions and compute scale factors
             # (mask might be different size than crop due to model internal resizing)
@@ -205,7 +227,6 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
             mask_scale_y = crop_h / h_mask if h_mask > 0 else 1.0
 
             obb_boxes = M2B(mask, prob, box_type="obb")
-            print("obb_boxes", obb_boxes)
             for obb in obb_boxes:
                 # obb: [px1, py1, ..., px4, py4, conf]
                 # Scale OBB coordinates from mask space to crop space, then translate to original image
@@ -257,9 +278,6 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
 
                 image_results.append(res)
 
-        for res in image_results:
-            res["generated_image"] = generated_image
-
         if not image_results:
             image_results.append(
                 {
@@ -271,7 +289,6 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
                 }
             )
 
-        print(image_results)
         return image_results
 
     def process_batch(
@@ -287,6 +304,9 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
     ) -> List[List[Dict]]:
         """
         Process a batch of images using Qwen, SAM3, and RemoteSAM.
+        NOTE: This method currently just calls the process_image method for each
+        image in the batch since qwen image edit does not support batch
+        generation.
 
         Args:
             images: List of image inputs

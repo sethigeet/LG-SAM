@@ -1029,7 +1029,6 @@ def test_pipeline_on_vrsbench(
             pbar.close()
 
     # Print summary
-    print(f"Results dict: {results_dict}")
     for ann_filename, image_results in sorted(results_dict.items()):
         if not image_results:
             continue

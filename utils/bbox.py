@@ -6,7 +6,9 @@ import cv2
 import numpy as np
 
 
-def mask_to_bbox(mask: np.ndarray) -> List[Tuple[float, float, float, float]]:
+def mask_to_bbox(
+    mask: np.ndarray, threshold: float = 0.5
+) -> List[Tuple[float, float, float, float]]:
     """
     Convert a binary segmentation mask to axis-aligned bounding boxes.
 
@@ -25,7 +27,7 @@ def mask_to_bbox(mask: np.ndarray) -> List[Tuple[float, float, float, float]]:
             mask = mask.astype(np.uint8)
 
     # Ensure binary mask (0 or 255) for cv2.findContours
-    mask = (mask > 0).astype(np.uint8) * 255
+    mask = (mask > 255 * threshold).astype(np.uint8)
 
     # Find contours
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)

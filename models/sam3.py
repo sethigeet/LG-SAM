@@ -1,7 +1,7 @@
 """SAM 3 segmenter using sam3 package."""
 
 from copy import deepcopy
-from typing import List, Optional, Tuple, Union
+from typing import List, Literal, Optional, Tuple, Union, overload
 
 import numpy as np
 import torch
@@ -139,11 +139,29 @@ class SAM3Segmenter:
             return masks, confidence_maps
         return masks
 
+    @overload
     def segment_text_only(
         self,
         image: Union[Image.Image, np.ndarray],
         text_prompt: str,
-    ) -> Union[List[np.ndarray], Tuple[List[np.ndarray], List[np.ndarray]]]:
+        return_scores: Literal[False] = False,
+    ) -> Tuple[np.ndarray, np.ndarray]: ...
+    @overload
+    def segment_text_only(
+        self,
+        image: Union[Image.Image, np.ndarray],
+        text_prompt: str,
+        return_scores: Literal[True],
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]: ...
+
+    def segment_text_only(
+        self,
+        image: Union[Image.Image, np.ndarray],
+        text_prompt: str,
+        return_scores: bool = False,
+    ) -> Union[
+        Tuple[np.ndarray, np.ndarray], Tuple[np.ndarray, np.ndarray, np.ndarray]
+    ]:
         """
         Generate segmentation masks from text prompt only (without bounding boxes).
 
@@ -172,51 +190,42 @@ class SAM3Segmenter:
         )
 
         masks = []
-        confidence_maps = []
+        probs = []
+        scores = []
 
         # Extract masks from output
-        if "masks" in output and len(output["masks"]) > 0:
-            for mask in output["masks"]:
-                # Convert to numpy array if needed
-                if isinstance(mask, torch.Tensor):
-                    mask = mask.cpu().numpy()
+        for i in range(len(output["masks"])):
+            masks.append(output["masks"][i].squeeze(0).cpu().numpy())
+            probs.append(output["masks_logits"][i].squeeze(0).cpu().numpy())
+            scores.append(output["scores"][i].squeeze(0).cpu().numpy())
 
-                binary_mask, confidence_map = self._prepare_mask_output(mask)
-                masks.append(binary_mask)
-                confidence_maps.append(confidence_map)
-        else:
-            # Return empty mask if no segmentation found
-            h, w = image.size[1], image.size[0]
-            masks.append(np.zeros((h, w), dtype=np.uint8))
-            confidence_maps.append(np.zeros((h, w), dtype=np.float32))
+        if return_scores:
+            return np.array(masks), np.array(probs), np.array(scores)
 
-        return masks, confidence_maps
-    
-    def segment_text_geometric(
+        return np.array(masks), np.array(probs)
+
+    def segment_with_points(
         self,
         image: Union[Image.Image, np.ndarray],
         text_prompt: str,
         points: List[Tuple[int, int]],
-        labels: List[int],    
+        labels: List[int],
     ):
         """Segment using text and geometric prompts (points). Not implemented yet."""
 
         if not self._loaded:
             self.load()
-        
+
         inference_state = self.processor.set_image(image)
         inference_state = self.processor.set_text_prompt(
-            prompt=text_prompt,
-            state=inference_state
+            prompt=text_prompt, state=inference_state
         )
-        
+
         output = self.processor.add_point_prompt(
-            points=points,
-            labels=labels,
-            state=inference_state
+            points=points, labels=labels, state=inference_state
         )
-        
+
         masks = output["masks"]
         confidence_maps = output["masks_logits"]
-        
+
         return masks, confidence_maps

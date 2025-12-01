@@ -102,6 +102,8 @@ class QwenImageEditGenerator:
             "true_cfg_scale": true_cfg_scale,
             # "guidance_scale": guidance_scale,
             "negative_prompt": "Multiple red rectangles annotated on the image. Remove any existing objects from the image.",
+            # "height": image.height,
+            # "width": image.width,
         }
         with torch.inference_mode():
             output = self.pipeline(**inputs)
