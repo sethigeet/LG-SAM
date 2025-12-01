@@ -72,7 +72,7 @@ class QwenImageEditGenerator:
             self.load()
 
         # Augment the prompts
-        augmented_prompt = f"Draw a single bright red outline rectangle around {prompt}. Make sure you draw a the rectangle only around the object described in the prompt and also make sure that you only draw a single rectangle. Do not draw any other rectangles or objects."
+        augmented_prompt = f"Draw a single bright red outline rectangle (ie. don't fill it in) around {prompt}. Make sure you draw a the rectangle only around the object described in the prompt and also make sure that you only draw a single rectangle. Do not draw any other rectangles or objects."
         # augmented_prompt = f"""
         # # General Instructions
         # - Make sure you draw a the rectangle only around the object described in the prompt

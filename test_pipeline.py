@@ -15,7 +15,7 @@ from PIL import Image
 from shapely.geometry import Polygon, box
 from tqdm import tqdm
 
-from pipelines.remotesam_sam3 import RemoteSAMSAM3Pipeline
+from pipelines.qwen_remotesam_sam3 import QwenRemoteSAMSAM3Pipeline
 
 
 def oriented_bbox_to_corners(
@@ -384,7 +384,7 @@ def process_annotation_batch(
         device = "cpu"
 
     # Initialize pipeline for this GPU (load once for the batch)
-    pipeline = RemoteSAMSAM3Pipeline(device=device)
+    pipeline = QwenRemoteSAMSAM3Pipeline(device=device)
     pipeline.load_models()
 
     results = {}  # Map filename to list of IOUs
@@ -590,7 +590,7 @@ def process_annotation_objects_batch(
         device = "cpu"
 
     # Initialize pipeline for this GPU (load once for the batch)
-    pipeline = RemoteSAMSAM3Pipeline(device=device)
+    pipeline = QwenRemoteSAMSAM3Pipeline(device=device)
     pipeline.load_models()
 
     results = {}  # Map identifier to list of IOUs

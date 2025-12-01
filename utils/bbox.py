@@ -156,3 +156,30 @@ def denormalize_bbox(
     """
     x1, y1, x2, y2 = bbox
     return (x1 * image_width, y1 * image_height, x2 * image_width, y2 * image_height)
+
+
+def corners_to_obb5(pts: np.ndarray) -> List[float]:
+    """
+    pts: 4x2 array of corner points in order
+         (either clockwise or counter-clockwise)
+    returns: [cx, cy, w, h, angle] (in degrees)
+    """
+
+    pts = np.asarray(pts, dtype=float)
+
+    # 1) center
+    cx = pts[:, 0].mean()
+    cy = pts[:, 1].mean()
+
+    # 2) pick one edge direction (p1 → p2)
+    edge1 = pts[1] - pts[0]
+    edge2 = pts[2] - pts[1]
+
+    # lengths
+    w = np.linalg.norm(edge1)
+    h = np.linalg.norm(edge2)
+
+    # 3) angle of the first edge
+    angle = np.deg2rad(np.arctan2(edge1[1], edge1[0]))
+
+    return [cx, cy, w, h, angle]
