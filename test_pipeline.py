@@ -16,6 +16,7 @@ from shapely.geometry import Polygon, box
 from tqdm import tqdm
 
 from pipelines.qwen_remotesam_sam3 import QwenRemoteSAMSAM3Pipeline
+from pipelines.remotesam import RemoteSAMBSegmenter
 
 
 def oriented_bbox_to_corners(
@@ -427,7 +428,7 @@ def flush_batch(
     batch_images: List[Image.Image],
     batch_prompts: List[str],
     batch_metadata: List[Tuple[str, Polygon, str, int]],
-    pipeline: QwenRemoteSAMSAM3Pipeline,
+    pipeline: RemoteSAMBSegmenter,
     rewrite_prompt: bool,
     results: Dict[str, List[Tuple[float, float]]],
     viz_dir: Optional[str] = None,
@@ -506,7 +507,7 @@ def process_annotation_batch(
         device = "cpu"
 
     # Initialize pipeline for this GPU (load once for the batch)
-    pipeline = QwenRemoteSAMSAM3Pipeline(device=device)
+    pipeline = RemoteSAMBSegmenter(device=device)
     pipeline.load_models()
 
     results = {}  # Map filename to list of IOUs
@@ -642,7 +643,7 @@ def process_annotation_objects_batch(
         device = "cpu"
 
     # Initialize pipeline for this GPU (load once for the batch)
-    pipeline = QwenRemoteSAMSAM3Pipeline(device=device)
+    pipeline = RemoteSAMBSegmenter(device=device)
     pipeline.load_models()
 
     results = {}  # Map identifier to list of IOUs
