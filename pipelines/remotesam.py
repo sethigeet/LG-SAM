@@ -1,13 +1,15 @@
+from abc import ABC, abstractmethod
 from copy import deepcopy
 from typing import Dict, List, Optional, Tuple, Union
-
+from pipelines.base import BasePipeline
+from utils.bbox import corners_to_obb5
 import numpy as np
 import torch
 from PIL import Image
 from models.remotesam import RemoteSAM
 import cv2
 
-class RemoteSAMBSegmenter:
+class RemoteSAMBSegmenter(BasePipeline):
     """Wrapper for RemoteSAM segmentation model."""
 
     def __init__(self, device: Optional[torch.device | str] = None):
@@ -17,18 +19,31 @@ class RemoteSAMBSegmenter:
         Args:
             device: Device to run on ('cuda', 'cpu', or None for auto-detection)
         """
-        self.device = (
-            device if device else ("cuda" if torch.cuda.is_available() else "cpu")
-        )
-        self._loaded = False
+        super().__init__(device=device)
+    
+    def _initialize_models(self):
+        """
+        Initialize detector and segmenter models.
+        This method should be implemented by subclasses to set up:
+        - self.detector: The detection model
+        - self.sam3: The SAM3Segmenter instance
+        """
+        self.model = RemoteSAM(device=self.device)
+
+    def load_models(self):
+        """Load all models. Override in subclass if custom loading logic is needed."""
+        if not self._models_loaded:
+            if hasattr(self, "detector") and hasattr(self.detector, "load"):
+                self.model.load()
+            self._models_loaded = True
+    
+    def _detect_objects(self, image, text_prompt, **kwargs):
+        raise NotImplementedError("This method is not implemented for RemoteSAMBSegmenter.")
     
     def _create_result_dicts(
         self,
         bboxes: List[List[float]],
-        masks: List[np.ndarray],
         scores: List[float],
-        oriented_bboxes: List[Tuple[float, float, float, float, float]],
-        confidence_maps: Optional[List[np.ndarray]] = None,
     ) -> List[Dict]:
         """
         Create result dictionaries from detection outputs.
@@ -50,30 +65,18 @@ class RemoteSAMBSegmenter:
             - 'confidence_map': Per-pixel confidence aligned with the mask
         """
         results = []
-        for idx, (bbox, mask, score, oriented_bbox) in enumerate(
-            zip(bboxes, masks, scores, oriented_bboxes)
+        for idx, (bbox, score) in enumerate(
+            zip(bboxes, scores)
         ):
             result = {
-                "initial_bbox": bbox,
-                "mask": mask,
-                "oriented_bbox": oriented_bbox,
+                "initial_bbox": [0, 0, 1, 1],
+                "mask": None,
+                # "oriented_bbox": corners_to_obb5(np.array(bbox).reshape(4, 2)),
+                "oriented_bbox": [(bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2, bbox[2] - bbox[0], bbox[3] - bbox[1], -90.0],
                 "score": score,
             }
-            if confidence_maps is not None and idx < len(confidence_maps):
-                result["confidence_map"] = confidence_maps[idx]
             results.append(result)
         return results
-
-    def load(self):
-        """Load the RemoteSAM model."""
-        if self._loaded:
-            return
-
-        print("Loading RemoteSAM model...")
-        self.model = RemoteSAM(device=self.device)
-        self.model.load()
-        self._loaded = True
-        print(f"RemoteSAM model loaded on {self.device}")
 
     def process_batch(
         self,
@@ -91,8 +94,8 @@ class RemoteSAMBSegmenter:
             List of lists of dictionaries containing 'mask' and 'prob' for each image
         """
         
-        if not self._loaded:
-            self.load()
+        if not self._models_loaded:
+            self.load_models()
 
         if len(images) != len(text_prompts):
             raise ValueError("Number of images must match number of text prompts.")
@@ -105,32 +108,27 @@ class RemoteSAMBSegmenter:
         for idx, (bboxes, scores) in enumerate(
             zip(bboxes_list, scores_list)
         ):
+            print("BBoxes:", bboxes)
             if len(bboxes) == 0:
                 results.append([])
                 continue
-            
             image_result = self._create_result_dicts(
                 bboxes=bboxes,
-                masks=None,
                 scores=scores,
-                oriented_bboxes=[],
-                confidence_maps=[],
             )
             results.append(image_result)
-        
         return results
 
 
-            
-        
-        
-        
-        
-        
-        
-        
-        
-        
-        
-        
-        
+
+
+
+
+
+
+
+
+
+
+
+

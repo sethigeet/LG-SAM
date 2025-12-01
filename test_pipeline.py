@@ -15,7 +15,7 @@ from PIL import Image
 from shapely.geometry import Polygon, box
 from tqdm import tqdm
 
-from pipelines.qwen_remotesam_sam3 import QwenRemoteSAMSAM3Pipeline
+# from pipelines.qwen_remotesam_sam3 import QwenRemoteSAMSAM3Pipeline
 from pipelines.remotesam import RemoteSAMBSegmenter
 
 
@@ -441,8 +441,10 @@ def flush_batch(
         batch_results = pipeline.process_batch(
             batch_images,
             batch_prompts,
-            rewrite_prompt=rewrite_prompt,
+            # rewrite_prompt=rewrite_prompt,
         )
+        
+        print(batch_results)
 
         # Process results
         for i, detection_results in enumerate(batch_results):

@@ -196,7 +196,7 @@ class SAM3Segmenter:
         self,
         image: Union[Image.Image, np.ndarray],
         text_prompt: str,
-        points: List[List[int, int]],
+        points: List[Tuple[int, int]],
         labels: List[int],    
     ):
         """Segment using text and geometric prompts (points). Not implemented yet."""

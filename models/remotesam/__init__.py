@@ -77,8 +77,6 @@ class RemoteSAM:
         self,
         images: List[Union[Image.Image, np.ndarray]],
         text_prompts: List[str],
-        box_threshold: float = 0.4,
-        text_threshold: float = 0.3,
     ) -> Tuple[List[List[List[float]]], List[List[float]]]:
         """
         Detect objects in a batch of images using text prompts.
