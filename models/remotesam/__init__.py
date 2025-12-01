@@ -3,6 +3,7 @@ from typing import List, Optional, Tuple, Union
 import numpy as np
 import torch
 from PIL import Image
+import cv2
 
 from .model import RemoteSAM as RemoteSAMWrapper
 from .model import init_demo_model
@@ -127,3 +128,50 @@ class RemoteSAM:
                 scores_list.append([1.0])
 
         return bboxes_list, scores_list
+    
+    def detect_batch_referring_seg(
+        self,
+        images: List[Union[Image.Image, np.ndarray]],
+        text_prompts: List[str],
+        box_threshold: float = 0.4,
+        text_threshold: float = 0.3,
+    ) -> Tuple[List[List[List[float]]], List[List[float]]]:
+        """
+        Detect objects in a batch of images using text prompts.
+
+        Args:
+            images: List of PIL Images or numpy arrays
+            text_prompts: List of text descriptions of objects to detect
+            box_threshold: Confidence threshold for bounding boxes (not used by RemoteSAM)
+            text_threshold: Confidence threshold for text matching (not used by RemoteSAM)
+        
+        Returns:
+            Tuple of (bounding_boxes_list, scores_list) where:
+            - bounding_boxes_list: List of lists, each containing [x1, y1, x2, y2] boxes
+            - scores_list: List of lists, each containing confidence scores
+        """
+        if not self._loaded:
+            self.load()
+            
+        if len(images) != len(text_prompts):
+            raise ValueError("Number of images and text prompts must match")
+        
+        # Convert numpy arrays to PIL Images if needed
+        cv2_images = []
+        for img in images:
+            if isinstance(img, np.ndarray):
+                cv2_img = img
+            elif not isinstance(img, Image.Image):
+                pil_img = Image.open(img).convert("RGB")
+                cv2_img = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
+            else:
+                cv2_img = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
+            cv2_images.append(cv2_img)
+        
+        # Run batched inference
+        masks, probs = self.remote_sam.referring_seg(
+            images=cv2_images, sentences=text_prompts
+        )
+        
+        return masks, probs
+    

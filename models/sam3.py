@@ -191,3 +191,32 @@ class SAM3Segmenter:
             confidence_maps.append(np.zeros((h, w), dtype=np.float32))
 
         return masks, confidence_maps
+    
+    def segment_text_geometric(
+        self,
+        image: Union[Image.Image, np.ndarray],
+        text_prompt: str,
+        points: List[List[int, int]],
+        labels: List[int],    
+    ):
+        """Segment using text and geometric prompts (points). Not implemented yet."""
+
+        if not self._loaded:
+            self.load()
+        
+        inference_state = self.processor.set_image(image)
+        inference_state = self.processor.set_text_prompt(
+            prompt=text_prompt,
+            state=inference_state
+        )
+        
+        output = self.processor.add_point_prompt(
+            points=points,
+            labels=labels,
+            state=inference_state
+        )
+        
+        masks = output["masks"]
+        confidence_maps = output["masks_logits"]
+        
+        return masks, confidence_maps
