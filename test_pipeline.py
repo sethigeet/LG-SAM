@@ -6,7 +6,7 @@ import time
 import traceback
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -91,33 +91,14 @@ def obj_corner_to_polygon(
 
     # Most common case: normalized [0, 1] coordinates
     if (
-        np.all(x_coords >= 0)
-        and np.all(x_coords <= 1)
-        and np.all(y_coords >= 0)
-        and np.all(y_coords <= 1)
+        np.all(x_coords >= -0.1)
+        and np.all(x_coords <= 1.1)
+        and np.all(y_coords >= -0.1)
+        and np.all(y_coords <= 1.1)
     ):
         pixel_coords = coords.copy()
         pixel_coords[:, 0] *= image_width
         pixel_coords[:, 1] *= image_height
-    # Case with negative values: might be normalized [-1, 1] or relative coordinates
-    elif (
-        np.min(x_coords) >= -1.5
-        and np.max(x_coords) <= 1.5
-        and np.min(y_coords) >= -1.5
-        and np.max(y_coords) <= 1.5
-    ):
-        # Try [-1, 1] normalization first
-        pixel_coords = coords.copy()
-        pixel_coords[:, 0] = ((pixel_coords[:, 0] + 1.0) / 2.0) * image_width
-        pixel_coords[:, 1] = ((pixel_coords[:, 1] + 1.0) / 2.0) * image_height
-        # If this results in unreasonable coordinates, try alternative
-        if np.any(pixel_coords < -image_width * 0.1) or np.any(
-            pixel_coords > image_width * 1.1
-        ):
-            # Alternative: treat as [0, 1] normalized but handle negatives by clipping
-            pixel_coords = coords.copy()
-            pixel_coords[:, 0] = np.clip(pixel_coords[:, 0], 0, 1) * image_width
-            pixel_coords[:, 1] = np.clip(pixel_coords[:, 1], 0, 1) * image_height
     else:
         # Fallback: assume already in pixel coordinates or use clipping
         pixel_coords = coords.copy()
@@ -210,24 +191,34 @@ def match_predictions_to_ground_truth(
 
 
 def visualize_result(
-    image: np.ndarray,
+    image: Image.Image,
     result: dict,
     referring_sentence: str,
     gt_poly: Polygon,
     output_path: str,
+    generated_image: Optional[Image.Image] = None,
 ) -> None:
     """
     Visualize detection result with referring sentence in header.
 
     Args:
-        image: Original image as BGR numpy array
+        image: Original image
         result: Detection result dictionary
         referring_sentence: The text prompt used for detection
         gt_poly: Ground truth polygon
         output_path: Path to save the visualization
+        generated_image: Generated image (optional)
     """
-    # Create copy of image
-    vis_image = image.copy()
+
+    vis_image = cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
+    vis_generated_image = None
+    if generated_image is not None:
+        # Resize to match original image size to ensure annotations align
+        if generated_image.size != image.size:
+            generated_image = generated_image.resize(
+                image.size, Image.Resampling.BILINEAR
+            )
+        vis_generated_image = cv2.cvtColor(np.array(generated_image), cv2.COLOR_RGB2BGR)
 
     # Draw ground truth polygon (blue)
     if gt_poly.is_valid:
@@ -239,8 +230,16 @@ def visualize_result(
                 cv2.polylines(
                     vis_image, [points], isClosed=True, color=(255, 0, 0), thickness=2
                 )
+                if vis_generated_image is not None:
+                    cv2.polylines(
+                        vis_generated_image,
+                        [points],
+                        isClosed=True,
+                        color=(255, 0, 0),
+                        thickness=2,
+                    )
             elif gt_poly.geom_type == "MultiPolygon":
-                for poly in gt_poly.geoms:
+                for poly in gt_poly.geoms:  # type: ignore
                     x, y = poly.exterior.xy
                     points = np.array(list(zip(x, y)), dtype=np.int32)
                     cv2.polylines(
@@ -250,19 +249,37 @@ def visualize_result(
                         color=(255, 0, 0),
                         thickness=2,
                     )
+                    if vis_generated_image is not None:
+                        cv2.polylines(
+                            vis_generated_image,
+                            [points],
+                            isClosed=True,
+                            color=(255, 0, 0),
+                            thickness=2,
+                        )
         except Exception as e:
             print(f"Error drawing GT polygon: {e}")
 
     # Draw initial bbox (yellow)
     x1, y1, x2, y2 = result["initial_bbox"]
     cv2.rectangle(vis_image, (int(x1), int(y1)), (int(x2), int(y2)), (0, 255, 255), 2)
+    if vis_generated_image is not None:
+        cv2.rectangle(
+            vis_generated_image,
+            (int(x1), int(y1)),
+            (int(x2), int(y2)),
+            (0, 255, 255),
+            2,
+        )
 
     # Draw oriented bbox (green)
     center_x, center_y, width, height, angle = result["oriented_bbox"]
     rotated_rect = ((int(center_x), int(center_y)), (int(width), int(height)), angle)
     box_points = cv2.boxPoints(rotated_rect)
     box_points = np.int32(box_points)
-    cv2.drawContours(vis_image, [box_points], 0, (0, 255, 0), 2)
+    cv2.drawContours(vis_image, [box_points], 0, (0, 255, 0), 2)  # type: ignore
+    if vis_generated_image is not None:
+        cv2.drawContours(vis_generated_image, [box_points], 0, (0, 255, 0), 2)  # type: ignore
 
     # Overlay mask
     mask = result["mask"]
@@ -270,17 +287,26 @@ def visualize_result(
         colored_mask = np.zeros_like(vis_image, dtype=np.uint8)
         colored_mask[mask == 1] = [0, 255, 0]
         vis_image = cv2.addWeighted(vis_image, 0.7, colored_mask, 0.3, 0)
+        if vis_generated_image is not None:
+            vis_generated_image = cv2.addWeighted(
+                vis_generated_image, 0.7, colored_mask, 0.3, 0
+            )
 
     # Add header with text and legend
     header_height = 100
     header = np.zeros((header_height, vis_image.shape[1], 3), dtype=np.uint8)
+    if vis_generated_image is not None:
+        header = np.zeros((header_height, vis_image.shape[1] * 2, 3), dtype=np.uint8)
 
     font = cv2.FONT_HERSHEY_SIMPLEX
     font_scale = 0.7
-    font_thickness = 2
+    font_thickness = 1
 
     # Dynamic font scale for referring sentence
     target_width = vis_image.shape[1] - 20  # 10px padding on each side
+    if vis_generated_image is not None:
+        target_width = (vis_image.shape[1] * 2) - 20  # 10px padding on each side
+
     text_size = cv2.getTextSize(referring_sentence, font, font_scale, font_thickness)[0]
 
     if text_size[0] > target_width:
@@ -338,9 +364,105 @@ def visualize_result(
     )
 
     # Stack header and image
-    final_image = np.vstack([header, vis_image])
+    if vis_generated_image is not None:
+        final_image = np.vstack([header, np.hstack([vis_image, vis_generated_image])])
+    else:
+        final_image = np.vstack([header, vis_image])
 
     cv2.imwrite(output_path, final_image)
+
+
+def process_result(
+    image: Image.Image,
+    detection_results: List[dict],
+    batch_metadata: Tuple[str, Polygon, str, int],
+    viz_dir: Optional[str] = None,
+) -> List[Tuple[float, float]]:
+    ann_filename, gt_poly, referring_sentence, obj_idx = batch_metadata
+
+    if not detection_results:
+        return []
+
+    results = []
+
+    # TODO: Replace this with support for multiple predictions
+    best_result = max(detection_results, key=lambda x: x["score"])
+    best_oriented_bbox = best_result["oriented_bbox"]
+
+    # Convert predictions to polygons
+    center_x, center_y, width, height, angle = best_oriented_bbox
+    corners = oriented_bbox_to_corners(center_x, center_y, width, height, angle)
+
+    if viz_dir:
+        output_filename = f"{Path(ann_filename).stem}_{obj_idx}.png"
+        output_path = str(Path(viz_dir) / output_filename)
+
+        visualize_result(
+            image,
+            best_result,
+            referring_sentence,
+            gt_poly,
+            output_path,
+            generated_image=best_result.get("generated_image", None),
+        )
+
+    pred_poly = Polygon(corners)
+
+    # Calculate initial box IoU
+    initial_iou = 0.0
+    if "initial_bbox" in best_result:
+        x1, y1, x2, y2 = best_result["initial_bbox"]
+        initial_poly = box(x1, y1, x2, y2)
+        if initial_poly.is_valid and initial_poly.area > 0:
+            initial_iou = polygon_iou(initial_poly, gt_poly)
+
+    if pred_poly.is_valid and pred_poly.area > 0:
+        iou = polygon_iou(pred_poly, gt_poly)
+        results.append((iou, initial_iou))
+
+    return results
+
+
+def flush_batch(
+    batch_images: List[Image.Image],
+    batch_prompts: List[str],
+    batch_metadata: List[Tuple[str, Polygon, str, int]],
+    pipeline: QwenRemoteSAMSAM3Pipeline,
+    rewrite_prompt: bool,
+    results: Dict[str, List[Tuple[float, float]]],
+    viz_dir: Optional[str] = None,
+) -> None:
+    if not batch_images:
+        return
+
+    try:
+        # Run batched inference
+        batch_results = pipeline.process_batch(
+            batch_images,
+            batch_prompts,
+            rewrite_prompt=rewrite_prompt,
+        )
+
+        # Process results
+        for i, detection_results in enumerate(batch_results):
+            ann_identifier = batch_metadata[i][0]
+
+            if ann_identifier not in results:
+                results[ann_identifier] = []
+
+            results[ann_identifier].extend(
+                process_result(
+                    batch_images[i], detection_results, batch_metadata[i], viz_dir
+                )
+            )
+
+    except Exception as e:
+        print(f"Error in batch processing: {e}\n{traceback.format_exc()}")
+    finally:
+        # Clear buffers
+        batch_images.clear()
+        batch_prompts.clear()
+        batch_metadata.clear()
 
 
 def process_annotation_batch(
@@ -393,92 +515,6 @@ def process_annotation_batch(
     batch_images = []
     batch_prompts = []
     batch_metadata = []  # (ann_filename, gt_poly, referring_sentence, obj_idx)
-
-    def flush_batch():
-        if not batch_images:
-            return
-
-        try:
-            # Run batched inference
-            batch_results = pipeline.process_batch(
-                batch_images,
-                batch_prompts,
-                rewrite_prompt=rewrite_prompt,
-            )
-
-            # Process results
-            for i, detection_results in enumerate(batch_results):
-                ann_filename, gt_poly, referring_sentence, obj_idx = batch_metadata[i]
-
-                if ann_filename not in results:
-                    results[ann_filename] = []
-
-                if not detection_results:
-                    continue
-
-                # Find best prediction by score
-                best_result = max(detection_results, key=lambda x: x["score"])
-                best_oriented_bbox = best_result["oriented_bbox"]
-
-                # Convert predictions to polygons
-                center_x, center_y, width, height, angle = best_oriented_bbox
-                corners = oriented_bbox_to_corners(
-                    center_x, center_y, width, height, angle
-                )
-
-                if viz_dir:
-                    try:
-                        # Use generated image if available, otherwise original
-                        if "generated_image" in best_result:
-                            pil_img = best_result["generated_image"]
-                            # Resize to match original image size to ensure annotations align
-                            if pil_img.size != batch_images[i].size:
-                                pil_img = pil_img.resize(
-                                    batch_images[i].size, Image.BILINEAR
-                                )
-                        else:
-                            pil_img = batch_images[i]
-
-                        # Convert PIL image to cv2 (BGR)
-                        cv2_img = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
-
-                        output_filename = f"{Path(ann_filename).stem}_{obj_idx}.png"
-                        output_path = str(Path(viz_dir) / output_filename)
-
-                        visualize_result(
-                            cv2_img,
-                            best_result,
-                            referring_sentence,
-                            gt_poly,
-                            output_path,
-                        )
-                    except Exception as e:
-                        print(f"Error visualizing result: {e}")
-
-                try:
-                    pred_poly = Polygon(corners)
-
-                    # Calculate initial box IoU
-                    initial_iou = 0.0
-                    if "initial_bbox" in best_result:
-                        x1, y1, x2, y2 = best_result["initial_bbox"]
-                        initial_poly = box(x1, y1, x2, y2)
-                        if initial_poly.is_valid and initial_poly.area > 0:
-                            initial_iou = polygon_iou(initial_poly, gt_poly)
-
-                    if pred_poly.is_valid and pred_poly.area > 0:
-                        iou = polygon_iou(pred_poly, gt_poly)
-                        results[ann_filename].append((iou, initial_iou))
-                except Exception:
-                    continue
-
-        except Exception as e:
-            print(f"Error in batch processing: {e}\n{traceback.format_exc()}")
-        finally:
-            # Clear buffers
-            batch_images.clear()
-            batch_prompts.clear()
-            batch_metadata.clear()
 
     # Process each annotation file
     for ann_file_path in ann_file_paths:
@@ -538,13 +574,29 @@ def process_annotation_batch(
             file_processed = True
 
             if len(batch_images) >= batch_size:
-                flush_batch()
+                flush_batch(
+                    batch_images,
+                    batch_prompts,
+                    batch_metadata,
+                    pipeline,
+                    rewrite_prompt,
+                    results,
+                    viz_dir,
+                )
 
         if file_processed and progress_counter is not None:
             progress_counter.value += 1
 
     # Process remaining items
-    flush_batch()
+    flush_batch(
+        batch_images,
+        batch_prompts,
+        batch_metadata,
+        pipeline,
+        rewrite_prompt,
+        results,
+        viz_dir,
+    )
 
     return list(results.items())
 
@@ -599,92 +651,6 @@ def process_annotation_objects_batch(
     batch_images = []
     batch_prompts = []
     batch_metadata = []  # (ann_identifier, gt_poly, referring_sentence, obj_idx)
-
-    def flush_batch():
-        if not batch_images:
-            return
-
-        try:
-            # Run batched inference
-            batch_results = pipeline.process_batch(
-                batch_images,
-                batch_prompts,
-                rewrite_prompt=rewrite_prompt,
-            )
-
-            # Process results
-            for i, detection_results in enumerate(batch_results):
-                ann_identifier, gt_poly, referring_sentence, obj_idx = batch_metadata[i]
-
-                if ann_identifier not in results:
-                    results[ann_identifier] = []
-
-                if not detection_results:
-                    continue
-
-                # Find best prediction by score
-                best_result = max(detection_results, key=lambda x: x["score"])
-                best_oriented_bbox = best_result["oriented_bbox"]
-
-                # Convert predictions to polygons
-                center_x, center_y, width, height, angle = best_oriented_bbox
-                corners = oriented_bbox_to_corners(
-                    center_x, center_y, width, height, angle
-                )
-
-                if viz_dir:
-                    try:
-                        # Use generated image if available, otherwise original
-                        if "generated_image" in best_result:
-                            pil_img = best_result["generated_image"]
-                            # Resize to match original image size to ensure annotations align
-                            if pil_img.size != batch_images[i].size:
-                                pil_img = pil_img.resize(
-                                    batch_images[i].size, Image.BILINEAR
-                                )
-                        else:
-                            pil_img = batch_images[i]
-
-                        # Convert PIL image to cv2 (BGR)
-                        cv2_img = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
-
-                        output_filename = f"{ann_identifier}_{obj_idx}.png"
-                        output_path = str(Path(viz_dir) / output_filename)
-
-                        visualize_result(
-                            cv2_img,
-                            best_result,
-                            referring_sentence,
-                            gt_poly,
-                            output_path,
-                        )
-                    except Exception as e:
-                        print(f"Error visualizing result: {e}")
-
-                try:
-                    pred_poly = Polygon(corners)
-
-                    # Calculate initial box IoU
-                    initial_iou = 0.0
-                    if "initial_bbox" in best_result:
-                        x1, y1, x2, y2 = best_result["initial_bbox"]
-                        initial_poly = box(x1, y1, x2, y2)
-                        if initial_poly.is_valid and initial_poly.area > 0:
-                            initial_iou = polygon_iou(initial_poly, gt_poly)
-
-                    if pred_poly.is_valid and pred_poly.area > 0:
-                        iou = polygon_iou(pred_poly, gt_poly)
-                        results[ann_identifier].append((iou, initial_iou))
-                except Exception:
-                    continue
-
-        except Exception as e:
-            print(f"Error in batch processing: {e}\n{traceback.format_exc()}")
-        finally:
-            # Clear buffers
-            batch_images.clear()
-            batch_prompts.clear()
-            batch_metadata.clear()
 
     # Process each annotation object
     for ann_idx, ann_data in enumerate(ann_objects):
@@ -749,13 +715,29 @@ def process_annotation_objects_batch(
             annotation_processed = True
 
             if len(batch_images) >= batch_size:
-                flush_batch()
+                flush_batch(
+                    batch_images,
+                    batch_prompts,
+                    batch_metadata,
+                    pipeline,
+                    rewrite_prompt,
+                    results,
+                    viz_dir,
+                )
 
         if annotation_processed and progress_counter is not None:
             progress_counter.value += 1
 
     # Process remaining items
-    flush_batch()
+    flush_batch(
+        batch_images,
+        batch_prompts,
+        batch_metadata,
+        pipeline,
+        rewrite_prompt,
+        results,
+        viz_dir,
+    )
 
     return list(results.items())
 
@@ -1024,7 +1006,9 @@ def test_pipeline_on_vrsbench(
                     for ann_filename, image_ious in batch_results:
                         if image_ious:
                             all_ious.extend(image_ious)
-                            results_dict[ann_filename] = image_ious
+                            results_dict[ann_filename] = (
+                                results_dict.get(ann_filename, []) + image_ious
+                            )
                 except Exception as e:
                     task = future_to_task[future]
                     print(f"Error processing batch on GPU {task[2]}: {e}")
@@ -1042,6 +1026,7 @@ def test_pipeline_on_vrsbench(
             pbar.close()
 
     # Print summary
+    print(f"Results dict: {results_dict}")
     for ann_filename, image_results in sorted(results_dict.items()):
         if not image_results:
             continue
@@ -1068,7 +1053,7 @@ def test_pipeline_on_vrsbench(
     print(f"Mean Initial IoU: {mean_initial_iou:.4f}")
     print(f"Mean Final IoU: {mean_final_iou:.4f}")
 
-    return mean_final_iou
+    return mean_final_iou.item()
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Dict, List, Optional, Union
 
 import numpy as np
 import torch
@@ -11,8 +11,8 @@ from models.remotesam.utils import M2B
 from models.sam3 import SAM3Segmenter
 from pipelines.base import BasePipeline
 from prompts import REWRITE_PROMPT
-from utils.bbox import corners_to_obb5, mask_to_bbox
-from utils.image import load_image
+from utils.bbox import corners_to_obb5
+from utils.image import load_image, remove_haziness
 
 
 class QwenRemoteSAMSAM3Pipeline(BasePipeline):
@@ -36,7 +36,7 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
 
     def _initialize_models(self):
         """Initialize Qwen-Image-Edit generator, Qwen3-VL, SAM 3 segmenter, and RemoteSAM."""
-        self.qwen = QwenImageEditGenerator(device=self.device)
+        self.qwen_image_edit = QwenImageEditGenerator(device=self.device)
         self.sam3 = SAM3Segmenter(device=self.device)
         self.remotesam = RemoteSAM(device=self.device)
         self.qwen3vl = Qwen3VL(device=self.device)
@@ -44,8 +44,8 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
     def load_models(self):
         """Load all models."""
         if not self._models_loaded:
-            if hasattr(self, "qwen") and hasattr(self.qwen, "load"):
-                self.qwen.load()
+            if hasattr(self, "qwen") and hasattr(self.qwen_image_edit, "load"):
+                self.qwen_image_edit.load()
             if hasattr(self, "sam3") and hasattr(self.sam3, "load"):
                 self.sam3.load()
             if hasattr(self, "remotesam") and hasattr(self.remotesam, "load"):
@@ -55,146 +55,234 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
             #     self.qwen3vl.load()
             self._models_loaded = True
 
-    def _detect_objects(
+    def _detect_objects(self, image: Image.Image, text_prompt: str, **kwargs):
+        raise NotImplementedError("This method is not implemented for this pipeline.")
+
+    def process_image(
         self,
-        image: Image.Image,
+        image: Union[str, Image.Image, np.ndarray],
         text_prompt: str,
         num_inference_steps: int = 50,
-        guidance_scale: float = 4.0,
+        true_cfg_scale: float = 4.0,
         generator_seed: Optional[int] = None,
-        rectangle_prompt: str = "bright red rectangle",
         rewrite_prompt: bool = True,
-        crop_padding: int = 0,
+        crop_padding: int = 10,
         **kwargs,
-    ) -> Tuple[List[List[float]], List[float]]:
+    ) -> List[Dict]:
         """
-        Detect objects using Qwen-Image-Edit, SAM3, and RemoteSAM.
-
-        Step 0: Rewrite the prompt using Qwen3-VL (optional).
-        Step 1: Use Qwen to generate an image with a rectangle drawn around the object.
-        Step 2: Use SAM3 text-only segmentation to detect the rectangle in the generated image.
-        Step 3: Crop the original image to the detected bounding box.
-        Step 4: Use RemoteSAM to segment the object in the cropped image and get OBB.
+        Process an image using Qwen, SAM3, and RemoteSAM.
 
         Args:
-            image: PIL Image in RGB format
-            text_prompt: Text description of objects to detect
-            num_inference_steps: Number of inference steps for Qwen (default: 50)
-            guidance_scale: Guidance scale for Qwen generation (default: 4.0)
-            generator_seed: Optional random seed for Qwen generation
-            rectangle_prompt: Text prompt to use for detecting the rectangle in SAM3
-                             (default: "bright red rectangle")
-            rewrite_prompt: Whether to rewrite the prompt using Qwen3-VL (default: True)
-            crop_padding: Padding to add to the crop (default: 0)
-            **kwargs: Additional arguments (not used)
+            image: Image input
+            text_prompt: Text description
+            num_inference_steps: Steps for Qwen
+            true_cfg_scale: True CFG scale for Qwen
+            generator_seed: Seed for Qwen
+            rewrite_prompt: Whether to rewrite the prompt using Qwen3-VL
+            crop_padding: Padding for crops
+            **kwargs: Additional arguments
 
         Returns:
-            Tuple of (bboxes, scores) where:
-            - bboxes: List of oriented bounding boxes, each as [x1, y1, x2, y2, x3, y3, x4, y4]
-            - scores: List of confidence scores
+            List of result dictionaries.
         """
-        # Step 0: Rewrite prompt using Qwen3-VL
+        if not self._models_loaded:
+            self.load_models()
+
+        pil_image = load_image(image)
+
+        # Step 0: Batch rewrite prompts
         if rewrite_prompt:
             if "{prompt}" in REWRITE_PROMPT:
-                final_prompt = REWRITE_PROMPT.format(prompt=text_prompt)
+                rewriting_prompt = REWRITE_PROMPT.format(prompt=text_prompt)
             else:
-                final_prompt = f"{REWRITE_PROMPT}\nOriginal Prompt: {text_prompt}"
+                rewriting_prompt = f"{REWRITE_PROMPT}\nOriginal Prompt: {text_prompt}"
 
-            # Generate refined prompt (can be slow, so careful)
-            text_prompt = self.qwen3vl.generate(image, final_prompt)
+            text_prompt = self.qwen3vl.generate(pil_image, rewriting_prompt)  # type: ignore
 
-        # Step 1: Generate image with Qwen that has a rectangle drawn around the object
-        generated_image = self.qwen.generate(
-            image=image,
+        # Step 1: Generate images with Qwen
+        generated_image = self.qwen_image_edit.generate(
+            image=remove_haziness(pil_image),
             prompt=text_prompt,
             num_inference_steps=num_inference_steps,
-            guidance_scale=guidance_scale,
+            true_cfg_scale=true_cfg_scale,
             generator_seed=generator_seed,
         )
 
-        # Step 2: Use SAM3 text-only segmentation to detect the rectangle
-        rectangle_masks = self.sam3.segment_text_only(
-            image=generated_image, text_prompt=rectangle_prompt
+        # Step 2: Detect rectangle using SAM3
+        rectangle_masks, rectangle_probs = self.sam3.segment_text_only(
+            image=generated_image, text_prompt="bright red rectangle"
         )
 
-        # Extract bounding boxes from the masks (ROI)
+        # Step 3: Process each image
         roi_bboxes = []
+        w, h = pil_image.size
+        gen_size = generated_image.size
+        scale_x = w / gen_size[0] if gen_size[0] > 0 else 1.0
+        scale_y = h / gen_size[1] if gen_size[1] > 0 else 1.0
 
-        # Check if image sizes match (Qwen should maintain size, but verify)
-        orig_size = image.size  # (width, height)
-        gen_size = generated_image.size  # (width, height)
-        scale_x = orig_size[0] / gen_size[0] if gen_size[0] > 0 else 1.0
-        scale_y = orig_size[1] / gen_size[1] if gen_size[1] > 0 else 1.0
-
-        for mask in rectangle_masks:
-            # Convert mask to axis-aligned bounding boxes
-            mask_bboxes = mask_to_bbox(mask)
-
-            # Add each detected bounding box, scaling if necessary
+        for mask, prob in zip(rectangle_masks, rectangle_probs):
+            mask_bboxes = M2B(mask, prob, conf_threshold=0.01, box_type="hbb")
             for bbox in mask_bboxes:
-                x1, y1, x2, y2 = bbox
-                # Scale bounding box coordinates to match original image size
+                x1, y1, x2, y2, _ = bbox
                 x1_scaled = int(x1 * scale_x)
                 y1_scaled = int(y1 * scale_y)
                 x2_scaled = int(x2 * scale_x)
                 y2_scaled = int(y2 * scale_y)
                 roi_bboxes.append([x1_scaled, y1_scaled, x2_scaled, y2_scaled])
 
+        print("roi_bboxes", roi_bboxes)
         if not roi_bboxes:
-            return [], []
+            roi_bboxes = [[0, 0, w, h]]
 
-        final_bboxes = []
-        final_scores = []
+        image_results = []
 
-        # Step 3 & 4: Crop and use RemoteSAM
         for roi in roi_bboxes:
-            x1, y1, x2, y2 = roi
+            roi_x1, roi_y1, roi_x2, roi_y2 = roi
 
-            # Add padding
-            w, h = orig_size
-            x1 = max(0, x1 - crop_padding)
-            y1 = max(0, y1 - crop_padding)
-            x2 = min(w, x2 + crop_padding)
-            y2 = min(h, y2 + crop_padding)
+            # Apply padding to get crop coordinates
+            crop_x1 = max(0, roi_x1 - crop_padding)
+            crop_y1 = max(0, roi_y1 - crop_padding)
+            crop_x2 = min(w, roi_x2 + crop_padding)
+            crop_y2 = min(h, roi_y2 + crop_padding)
 
-            if x2 <= x1 or y2 <= y1:
+            if crop_x2 <= crop_x1 or crop_y2 <= crop_y1:
                 continue
 
-            cropped_image = image.crop((x1, y1, x2, y2))
+            # Calculate expected crop dimensions
+            crop_w = crop_x2 - crop_x1
+            crop_h = crop_y2 - crop_y1
 
-            # Use RemoteSAM on cropped image
-            # Access internal model for referring_seg
-            mask, prob = self.remotesam.remote_sam.referring_seg(
-                image=cropped_image, sentence=text_prompt, return_prob=True
+            # Skip very small crops that could cause issues
+            if crop_w < 2 or crop_h < 2:
+                continue
+
+            cropped_image = pil_image.crop((crop_x1, crop_y1, crop_x2, crop_y2))
+
+            # Calculate cropped image area as percentage of original
+            original_area = w * h
+            cropped_area = crop_w * crop_h
+            crop_percentage = cropped_area / original_area if original_area > 0 else 1.0
+
+            cropped_image = remove_haziness(cropped_image)
+
+            # NOTE: We assume that each cropped region can have at max one object
+
+            # Use SAM3 for small crops (< 20% of original), else use RemoteSAM
+            if crop_percentage < 0.20:
+                # Use SAM3 for small crops
+                masks, probs = self.sam3.segment_text_only(
+                    image=cropped_image,
+                    text_prompt=text_prompt,
+                )
+                mask = masks[0]
+                prob = probs[0]
+            else:
+                # Use RemoteSAM for larger crops
+                masks, probs = self.remotesam.remote_sam.referring_seg_batch(
+                    images=[cropped_image],
+                    sentences=[text_prompt],
+                    return_prob=True,
+                )
+                mask = masks[0]
+                prob = probs[0]
+
+            assert mask.ndim == 2, "Mask should be 2D"
+            # # Ensure mask is 2D (squeeze might reduce dimensions for small crops)
+            # if mask.ndim == 1:
+            #     # Skip this ROI if mask is degenerate
+            #     continue
+            # elif mask.ndim > 2:
+            #     # Remove extra dimensions
+            #     mask = mask.squeeze()
+            #     prob = prob.squeeze()
+            #     if mask.ndim != 2:
+            #         continue
+
+            # Get mask dimensions and compute scale factors
+            # (mask might be different size than crop due to model internal resizing)
+            h_mask, w_mask = mask.shape
+            mask_scale_x = crop_w / w_mask if w_mask > 0 else 1.0
+            mask_scale_y = crop_h / h_mask if h_mask > 0 else 1.0
+
+            obb_boxes = M2B(mask, prob, box_type="obb")
+            print("obb_boxes", obb_boxes)
+            for obb in obb_boxes:
+                # obb: [px1, py1, ..., px4, py4, conf]
+                # Scale OBB coordinates from mask space to crop space, then translate to original image
+                shifted_points = []
+                for i in range(0, 8, 2):
+                    # Scale from mask coordinates to crop coordinates
+                    crop_px = obb[i] * mask_scale_x
+                    crop_py = obb[i + 1] * mask_scale_y
+                    # Translate from crop coordinates to original image coordinates
+                    orig_px = crop_px + crop_x1
+                    orig_py = crop_py + crop_y1
+                    shifted_points.append([orig_px, orig_py])
+
+                conf = obb[8]
+
+                bbox5 = corners_to_obb5(shifted_points)
+
+                # Create result dict (initial_bbox is the original ROI, not padded)
+                res = {
+                    "initial_bbox": [roi_x1, roi_y1, roi_x2, roi_y2],
+                    "oriented_bbox": bbox5,
+                    "score": conf,
+                    "mask": None,
+                    "generated_image": generated_image,
+                }
+
+                # Map mask back to full size
+                # Resize mask to match crop dimensions if needed
+                full_mask = np.zeros((h, w), dtype=np.uint8)
+                if mask_scale_x != 1.0 or mask_scale_y != 1.0:
+                    # Resize mask to crop dimensions
+                    mask_pil = Image.fromarray(mask)
+                    mask_resized = mask_pil.resize(
+                        (crop_w, crop_h), Image.Resampling.NEAREST
+                    )
+                    mask_resized = np.array(mask_resized)
+                else:
+                    mask_resized = mask
+
+                # Place resized mask into full image
+                h_resized, w_resized = mask_resized.shape
+                y_end = min(crop_y1 + h_resized, h)
+                x_end = min(crop_x1 + w_resized, w)
+
+                full_mask[crop_y1:y_end, crop_x1:x_end] = mask_resized[
+                    : (y_end - crop_y1), : (x_end - crop_x1)
+                ]
+                res["mask"] = full_mask
+
+                image_results.append(res)
+
+        for res in image_results:
+            res["generated_image"] = generated_image
+
+        if not image_results:
+            image_results.append(
+                {
+                    "initial_bbox": [0, 0, w, h],
+                    "oriented_bbox": [w // 2, h // 2, h, w, -90.0],
+                    "score": 1.0,
+                    "mask": None,
+                    "generated_image": generated_image,
+                }
             )
 
-            # Get OBB from mask
-            # M2B returns [x1, y1, x2, y2, x3, y3, x4, y4, conf] for 'obb'
-            obb_boxes = M2B(mask, prob, box_type="obb")
-
-            for obb in obb_boxes:
-                # Shift coordinates back to original image
-                # obb is [x1, y1, ..., x4, y4, conf]
-                shifted_obb = []
-                for i in range(0, 8, 2):
-                    shifted_obb.append(obb[i] + x1)
-                    shifted_obb.append(obb[i + 1] + y1)
-
-                final_bboxes.append(shifted_obb)
-                final_scores.append(obb[8])
-
-        return final_bboxes, final_scores
+        print(image_results)
+        return image_results
 
     def process_batch(
         self,
         images: List[Union[str, Image.Image, np.ndarray]],
         text_prompts: List[str],
         num_inference_steps: int = 50,
-        guidance_scale: float = 4.0,
+        true_cfg_scale: float = 4.0,
         generator_seed: Optional[int] = None,
-        rectangle_prompt: str = "bright red rectangle",
         rewrite_prompt: bool = True,
-        crop_padding: int = 0,
+        crop_padding: int = 10,
         **kwargs,
     ) -> List[List[Dict]]:
         """
@@ -204,9 +292,8 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
             images: List of image inputs
             text_prompts: List of text descriptions
             num_inference_steps: Steps for Qwen
-            guidance_scale: Guidance scale for Qwen
+            true_cfg_scale: True CFG scale for Qwen
             generator_seed: Seed for Qwen
-            rectangle_prompt: Prompt for detecting the rectangle
             rewrite_prompt: Whether to rewrite the prompt using Qwen3-VL
             crop_padding: Padding for crops
             **kwargs: Additional arguments
@@ -214,8 +301,6 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
         Returns:
             List of lists of result dictionaries.
         """
-        if not self._models_loaded:
-            self.load_models()
 
         if len(images) != len(text_prompts):
             raise ValueError("Number of images and text prompts must match.")
@@ -223,132 +308,18 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
         # Convert all images to PIL
         pil_images = [load_image(img) for img in images]
 
-        # Step 0: Batch rewrite prompts
-        if rewrite_prompt:
-            rewriting_prompts = []
-            for p in text_prompts:
-                if "{prompt}" in REWRITE_PROMPT:
-                    rewriting_prompts.append(REWRITE_PROMPT.format(prompt=p))
-                else:
-                    rewriting_prompts.append(f"{REWRITE_PROMPT}\nOriginal Prompt: {p}")
-
-            text_prompts = self.qwen3vl.generate(pil_images, rewriting_prompts)
-            if isinstance(text_prompts, str):
-                text_prompts = [text_prompts]
-
-        # Step 1: Generate images with Qwen
-        generated_images = []
+        results = []
         for pil_image, text_prompt in zip(pil_images, text_prompts):
-            generated_image = self.qwen.generate(
-                image=pil_image,
-                prompt=text_prompt,
-                num_inference_steps=num_inference_steps,
-                guidance_scale=guidance_scale,
-                generator_seed=generator_seed,
-            )
-            generated_images.append(generated_image)
-
-        if not isinstance(generated_images, list):
-            generated_images = [generated_images]
-
-        results_batch = []
-
-        # Step 2-4: Process each image
-        for pil_image, generated_image, prompt in zip(
-            pil_images, generated_images, text_prompts
-        ):
-            # SAM3 detect rectangle
-            rectangle_masks = self.sam3.segment_text_only(
-                image=generated_image, text_prompt=rectangle_prompt
-            )
-
-            roi_bboxes = []
-            orig_size = pil_image.size
-            gen_size = generated_image.size
-            scale_x = orig_size[0] / gen_size[0] if gen_size[0] > 0 else 1.0
-            scale_y = orig_size[1] / gen_size[1] if gen_size[1] > 0 else 1.0
-
-            for mask in rectangle_masks:
-                mask_bboxes = mask_to_bbox(mask)
-                for bbox in mask_bboxes:
-                    x1, y1, x2, y2 = bbox
-                    x1_scaled = int(x1 * scale_x)
-                    y1_scaled = int(y1 * scale_y)
-                    x2_scaled = int(x2 * scale_x)
-                    y2_scaled = int(y2 * scale_y)
-                    roi_bboxes.append([x1_scaled, y1_scaled, x2_scaled, y2_scaled])
-
-            if not roi_bboxes:
-                results_batch.append([])
-                continue
-
-            image_results = []
-
-            for roi in roi_bboxes:
-                x1, y1, x2, y2 = roi
-
-                w, h = orig_size
-                x1 = max(0, x1 - crop_padding)
-                y1 = max(0, y1 - crop_padding)
-                x2 = min(w, x2 + crop_padding)
-                y2 = min(h, y2 + crop_padding)
-
-                if x2 <= x1 or y2 <= y1:
-                    continue
-
-                cropped_image = pil_image.crop((x1, y1, x2, y2))
-
-                masks, probs = self.remotesam.remote_sam.referring_seg_batch(
-                    images=[cropped_image], sentences=[prompt], return_prob=True
+            results.append(
+                self.process_image(
+                    image=pil_image,
+                    text_prompt=text_prompt,
+                    num_inference_steps=num_inference_steps,
+                    true_cfg_scale=true_cfg_scale,
+                    generator_seed=generator_seed,
+                    rewrite_prompt=rewrite_prompt,
+                    crop_padding=crop_padding,
                 )
-                mask = masks[0]
-                prob = probs[0]
+            )
 
-                obb_boxes = M2B(mask, prob, box_type="obb")
-
-                for obb in obb_boxes:
-                    # obb: [x1, y1, ..., x4, y4, conf]
-                    shifted_points = []
-                    for i in range(0, 8, 2):
-                        shifted_points.append([obb[i] + x1, obb[i + 1] + y1])
-
-                    conf = obb[8]
-
-                    bbox5 = corners_to_obb5(shifted_points)
-                    print(bbox5)
-
-                    # Create result dict
-                    res = {
-                        "initial_bbox": [x1, y1, x2, y2],
-                        "oriented_bbox": bbox5,
-                        "score": conf,
-                        "mask": None,  # We could map the mask back if needed
-                        "generated_image": generated_image,
-                    }
-
-                    # Map mask back (optional, but good for visualization)
-                    # This is a bit heavy as we need to create a full size mask
-                    full_mask = np.zeros((orig_size[1], orig_size[0]), dtype=np.uint8)
-                    # mask is numpy array
-                    h_crop, w_crop = mask.shape
-                    # Ensure dimensions match (RemoteSAM might resize, but referring_seg interpolates back to input size)
-                    # Input size here is cropped_image.size which is (x2-x1, y2-y1)
-
-                    # Paste mask into full mask
-                    # Note: mask from RemoteSAM is 0 or 1 (or 255?)
-                    # referring_seg returns np.uint8
-
-                    y_end = min(y1 + h_crop, orig_size[1])
-                    x_end = min(x1 + w_crop, orig_size[0])
-
-                    full_mask[y1:y_end, x1:x_end] = mask[: (y_end - y1), : (x_end - x1)]
-                    res["mask"] = full_mask
-
-                    image_results.append(res)
-
-            for res in image_results:
-                res["generated_image"] = generated_image
-
-            results_batch.append(image_results)
-
-        return results_batch
+        return results

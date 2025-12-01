@@ -158,7 +158,7 @@ def denormalize_bbox(
     return (x1 * image_width, y1 * image_height, x2 * image_width, y2 * image_height)
 
 
-def corners_to_obb5(pts: np.ndarray) -> List[float]:
+def corners_to_obb5(pts: list | np.ndarray) -> List[float]:
     """
     pts: 4x2 array of corner points in order
          (either clockwise or counter-clockwise)
@@ -180,6 +180,52 @@ def corners_to_obb5(pts: np.ndarray) -> List[float]:
     h = np.linalg.norm(edge2)
 
     # 3) angle of the first edge
-    angle = np.deg2rad(np.arctan2(edge1[1], edge1[0]))
+    theta = np.arctan2(edge1[1], edge1[0])
 
-    return [cx, cy, w, h, angle]
+    # -------------------------------
+    # Normalize θ to be in [-π/2, 0)
+    # -------------------------------
+    # 1) Wrap angle to [-π, π)
+    theta = (theta + np.pi) % (2 * np.pi) - np.pi
+
+    # 2) Convert representation so that width is the long edge
+    #    (optional depending on your convention)
+    if theta < -np.pi / 2:
+        # Rotate by +90° and swap w/h
+        theta += np.pi / 2
+        w, h = h, w
+    elif theta >= 0:
+        # Rotate by -90° and swap w/h
+        theta -= np.pi / 2
+        w, h = h, w
+
+    return [cx, cy, w, h, np.rad2deg(theta)]  # type: ignore
+
+
+def obb5_to_corners(cx, cy, w, h, theta):
+    """
+    Convert oriented bounding box (cx, cy, w, h, theta) to its 4 corner points.
+    theta is in radians and expected in [-pi/2, 0)
+
+    Returns: 4x2 array of corner points in CCW order
+    """
+
+    # half sizes
+    dw = w / 2.0
+    dh = h / 2.0
+
+    # local corners before rotation (centered at 0,0)
+    # CCW order: bottom-left, bottom-right, top-right, top-left
+    local = np.array([[-dw, -dh], [dw, -dh], [dw, dh], [-dw, dh]])
+
+    # rotation matrix
+    cos_t = np.cos(theta)
+    sin_t = np.sin(theta)
+    R = np.array([[cos_t, -sin_t], [sin_t, cos_t]])
+
+    # rotate + translate
+    pts = (R @ local.T).T
+    pts[:, 0] += cx
+    pts[:, 1] += cy
+
+    return pts

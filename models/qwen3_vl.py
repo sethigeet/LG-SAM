@@ -1,4 +1,4 @@
-from typing import List, Optional, Union
+from typing import List, Optional, Union, overload
 
 import torch
 from PIL import Image
@@ -85,8 +85,6 @@ class Qwen3VL:
         )
         self.model_id = model_id
         self._loaded = False
-        self.model = None
-        self.processor = None
 
     def load(self):
         """Load the Qwen3-VL model."""
@@ -117,6 +115,23 @@ class Qwen3VL:
 
         self._loaded = True
         print(f"{self.model_id} loaded on {self.device}")
+
+    @overload
+    def generate(
+        self,
+        image: Image.Image,
+        prompt: str,
+        max_new_tokens: int = 256,
+        max_thinking_tokens: int = 1024,
+    ) -> str: ...
+    @overload
+    def generate(
+        self,
+        image: List[Image.Image],
+        prompt: List[str],
+        max_new_tokens: int = 256,
+        max_thinking_tokens: int = 1024,
+    ) -> List[str]: ...
 
     def generate(
         self,

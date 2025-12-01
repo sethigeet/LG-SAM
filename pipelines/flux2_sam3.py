@@ -109,7 +109,7 @@ class Flux2SAM3Pipeline(BasePipeline):
 
         # Step 2: Use SAM3 text-only segmentation to detect the rectangle
         # The rectangle should be visible in the generated image
-        rectangle_masks = self.sam3.segment_text_only(
+        rectangle_masks, _ = self.sam3.segment_text_only(
             image=generated_image, text_prompt=rectangle_prompt
         )
 
@@ -227,7 +227,7 @@ class Flux2SAM3Pipeline(BasePipeline):
         ):
             # --- Logic from _detect_objects ---
             # Use SAM3 text-only segmentation to detect the rectangle on generated image
-            rectangle_masks = self.sam3.segment_text_only(
+            rectangle_masks, _ = self.sam3.segment_text_only(
                 image=generated_image, text_prompt=rectangle_prompt
             )
 

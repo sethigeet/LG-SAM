@@ -1,3 +1,5 @@
+from typing import Annotated, List
+
 import cv2
 import numpy as np
 
@@ -79,7 +81,7 @@ def M2B(
     box_type,
     conf_threshold=0.01,
     remove_inner=True,
-):
+) -> List[Annotated[List[float], 9]]:
     """
     Convert mask to bounding box.
     Args:

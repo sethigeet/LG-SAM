@@ -1,9 +1,12 @@
 """Qwen-Image-Edit generator using diffusers."""
 
+import time
 from typing import Optional, Union
 
 import torch
-from diffusers import QwenImageEditPlusPipeline
+from diffusers.pipelines.qwenimage.pipeline_qwenimage_edit_plus import (
+    QwenImageEditPlusPipeline,
+)
 from PIL import Image
 
 
@@ -51,9 +54,8 @@ class QwenImageEditGenerator:
         image: Image.Image,
         prompt: str,
         num_inference_steps: int = 40,
-        true_cfg_scale: float = 4.0,
-        guidance_scale: float = 1.0,
-        generator_seed: int = 0,
+        true_cfg_scale: float = 10.0,
+        generator_seed: Optional[int] = None,
     ) -> Image.Image:
         """
         Generate an image with a rectangle drawn around the object described in the prompt.
@@ -62,7 +64,7 @@ class QwenImageEditGenerator:
             image: Input PIL Image or list of PIL Images in RGB format
             prompt: Text description or list of descriptions of the object(s)
             num_inference_steps: Number of inference steps (default: 50)
-            guidance_scale: Guidance scale/True CFG scale for generation (default: 4.0)
+            true_cfg_scale: True CFG scale for generation (default: 10.0)
             generator_seed: Optional random seed for reproducibility
 
         Returns:
@@ -72,7 +74,8 @@ class QwenImageEditGenerator:
             self.load()
 
         # Augment the prompts
-        augmented_prompt = f"Draw a single bright red outline rectangle (ie. don't fill it in) around {prompt}. Make sure you draw a the rectangle only around the object described in the prompt and also make sure that you only draw a single rectangle. Do not draw any other rectangles or objects."
+        # augmented_prompt = f"Draw a single bright red outline rectangle (ie. don't fill it in) around {prompt}. Make sure you draw a the rectangle only around the object described in the prompt. Make sure that you only draw a single rectangle. Do not draw any other rectangles or objects. Do not remove any existing objects from the image. Only add the new rectangle and make no other changes to the image."
+        augmented_prompt = f"Draw a single bright red outline rectangle (ie. don't fill it in) around {prompt}. Make sure that you only draw a single rectangle. DO NOT modify the image in any other way. Assume that all the objects specified in the prompt are visible in the image and you are not allowed to add any new objects. You must find them in the image and draw the rectangle around them and not add any the objects."
         # augmented_prompt = f"""
         # # General Instructions
         # - Make sure you draw a the rectangle only around the object described in the prompt
@@ -87,7 +90,9 @@ class QwenImageEditGenerator:
         if generator_seed is not None:
             generator = torch.Generator(device=self.device).manual_seed(generator_seed)
         else:
-            generator = torch.Generator(device=self.device)
+            generator = torch.Generator(device=self.device).manual_seed(
+                int(time.time())
+            )
 
         inputs = {
             "prompt": augmented_prompt,
@@ -96,10 +101,10 @@ class QwenImageEditGenerator:
             "num_inference_steps": num_inference_steps,
             "true_cfg_scale": true_cfg_scale,
             # "guidance_scale": guidance_scale,
-            "negative_prompt": "Multiple rectangles.",
+            "negative_prompt": "Multiple red rectangles annotated on the image. Remove any existing objects from the image.",
         }
         with torch.inference_mode():
             output = self.pipeline(**inputs)
-            generated_images = output.images
+            generated_images = output.images  # type: ignore
 
         return generated_images[0]

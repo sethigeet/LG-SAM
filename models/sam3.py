@@ -143,7 +143,6 @@ class SAM3Segmenter:
         self,
         image: Union[Image.Image, np.ndarray],
         text_prompt: str,
-        return_confidence: bool = False,
     ) -> Union[List[np.ndarray], Tuple[List[np.ndarray], List[np.ndarray]]]:
         """
         Generate segmentation masks from text prompt only (without bounding boxes).
@@ -191,6 +190,4 @@ class SAM3Segmenter:
             masks.append(np.zeros((h, w), dtype=np.uint8))
             confidence_maps.append(np.zeros((h, w), dtype=np.float32))
 
-        if return_confidence:
-            return masks, confidence_maps
-        return masks
+        return masks, confidence_maps
