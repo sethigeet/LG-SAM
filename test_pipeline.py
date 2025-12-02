@@ -1,4 +1,5 @@
 import json
+import math
 import multiprocessing as mp
 import random
 import threading
@@ -6,7 +7,7 @@ import time
 import traceback
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, NewType, Optional, Tuple, Union
 
 import cv2
 import numpy as np
@@ -19,6 +20,10 @@ from pipelines.earthmind import EarthMindPipeline
 from utils.bbox import denormalize_obj_corners, obb5_to_corners
 
 Model = EarthMindPipeline
+
+# Custom types
+TResult = NewType("TResult", Tuple[float, int, int, float])
+TBatchMetadata = NewType("TBatchMetadata", Tuple[str, List[List[float]], str, int])
 
 
 def obj_corners_iou(
@@ -256,17 +261,23 @@ def visualize_result(
 def process_result(
     image: Image.Image,
     detection_results: List[dict],
-    batch_metadata: Tuple[str, List[List[float]], str, int],
+    batch_metadata: TBatchMetadata,
     viz_dir: Optional[str] = None,
-) -> List[float]:
+) -> List[TResult]:
     ann_filename, gt_obj_corners, referring_sentence, obj_idx = batch_metadata
 
     if not detection_results:
         return []
 
-    results = list(
+    results: List[TResult] = list(
         [
-            d[2]
+            (
+                d[2],
+                len(gt_obj_corners),
+                len(detection_results),
+                d[2]
+                * math.exp(-2.5 * abs(len(gt_obj_corners) - len(detection_results))),
+            )
             for d in match_predictions_to_ground_truth(
                 [
                     obb5_to_corners(*detection_result["oriented_bbox"])
@@ -277,7 +288,7 @@ def process_result(
                 gt_obj_corners,
             )
         ]
-    )
+    )  # type: ignore
 
     if viz_dir:
         output_filename = f"{Path(ann_filename).stem}_{obj_idx}.png"
@@ -298,9 +309,9 @@ def process_result(
 def flush_batch(
     batch_images: List[Image.Image],
     batch_prompts: List[str],
-    batch_metadata: List[Tuple[str, List[List[float]], str, int]],
+    batch_metadata: List[TBatchMetadata],
     pipeline: Model,
-    results: Dict[str, List[float]],
+    results: Dict[str, List[TResult]],
     viz_dir: Optional[str] = None,
 ) -> None:
     if not batch_images:
@@ -342,7 +353,7 @@ def process_annotation_batch(
     batch_size: int = 4,
     viz_dir: Optional[str] = None,
     progress_counter: Optional[Any] = None,
-) -> List[Tuple[Any, List[float]]]:
+) -> List[Tuple[Any, List[TResult]]]:
     """
     Process a batch of annotation objects using batched inference.
 
@@ -374,7 +385,7 @@ def process_annotation_batch(
     pipeline = Model(device=device)
     pipeline.load_models()
 
-    results = {}  # Map filename to list of IOUs
+    results: Dict[str, List[TResult]] = {}  # Map filename to list of results
 
     # Buffers for batch processing
     batch_images = []
@@ -454,7 +465,7 @@ def process_annotation_objects(
     batch_size: int = 4,
     viz_dir: Optional[str] = None,
     progress_counter: Optional[Any] = None,
-) -> List[Tuple[Any, List[float]]]:
+) -> List[Tuple[Any, List[TResult]]]:
     return process_annotation_batch(
         list(range(len(annotation_objects))),
         lambda x: annotation_objects[x],
@@ -468,7 +479,7 @@ def process_annotation_objects(
 
 def get_process_annotation_files(
     annotations_dir: str,
-) -> Callable[[Any], List[Tuple[Any, List[float]]]]:
+) -> Callable[[Any], List[Tuple[Any, List[TResult]]]]:
     def loader(ann_id: Any) -> Dict:
         with open(Path(annotations_dir) / ann_id, "r") as f:  # type: ignore
             return json.load(f)
@@ -479,7 +490,7 @@ def get_process_annotation_files(
         gpu_id: int,
         batch_size: int = 4,
         viz_dir: Optional[str] = None,
-    ) -> List[Tuple[Any, List[float]]]:
+    ) -> List[Tuple[Any, List[TResult]]]:
         return process_annotation_batch(
             annotation_files, loader, images_dir, gpu_id, batch_size, viz_dir
         )
@@ -496,7 +507,7 @@ def test_pipeline_on_vrsbench(
     num_images: Optional[int] = None,
     batch_size: int = 4,
     viz_dir: Optional[str] = None,
-) -> float:
+) -> Tuple[float, float]:
     """
     Test the pipeline on vrsbench data and calculate mean IoU with parallel processing.
 
@@ -615,13 +626,13 @@ def test_pipeline_on_vrsbench(
                     )
                 )
 
-        print(
-            f"Processing {len(annotation_objects)} annotation objects in {len(tasks)} batches across {num_gpus} GPU(s)"
-        )
+    print(
+        f"Processing {len(annotation_objects)} annotation objects in {len(tasks)} batches across {num_gpus} GPU(s)"
+    )
 
     # Process in parallel using ProcessPoolExecutor
-    all_ious = []
-    results_dict = {}
+    all_results = []
+    results_dict: Dict[str, List[TResult]] = {}
 
     # Create shared counter for progress tracking using Manager
     # Manager allows sharing objects across processes with 'spawn' method
@@ -670,11 +681,11 @@ def test_pipeline_on_vrsbench(
             for future in as_completed(future_to_task):
                 try:
                     batch_results = future.result()
-                    for ann_filename, image_ious in batch_results:
-                        if image_ious:
-                            all_ious.extend(image_ious)
+                    for ann_filename, image_results in batch_results:
+                        if image_results:
+                            all_results.extend(image_results)
                             results_dict[ann_filename] = (
-                                results_dict.get(ann_filename, []) + image_ious
+                                results_dict.get(ann_filename, []) + image_results
                             )
                 except Exception as e:
                     task = future_to_task[future]
@@ -699,24 +710,34 @@ def test_pipeline_on_vrsbench(
 
         # Unpack results
         results_arr = np.array(image_results)
-        mean_final = np.mean(results_arr)
+        mean_iou = np.mean(results_arr[:, 0])
+        score = np.mean(results_arr[:, 3])
 
-        print(
-            f"{ann_filename}: {len(image_results)} objects matched, "
-            f"mean IoU: {mean_final:.4f}"
-        )
+        if len(image_results) > 0:
+            print(
+                f"{ann_filename}: {len(image_results)} objects matched, "
+                f"mean IoU: {mean_iou:.4f}, score: {score:.4f} (pred: {results_arr[0, 1]}, gt: {results_arr[0, 2]})"
+            )
+        else:
+            print(
+                f"{ann_filename}: {len(image_results)} objects matched, "
+                f"mean IoU: {mean_iou:.4f}, score: {score:.4f} (no results)"
+            )
 
-    if len(all_ious) == 0:
+    if len(all_results) == 0:
         print("Warning: No IoU values computed!")
-        return 0.0
+        return 0.0, 0.0
 
-    all_results_arr = np.array(all_ious)
-    mean_final_iou = np.mean(all_results_arr)
+    all_results_arr = np.array(all_results)
+    mean_final_iou = np.mean(all_results_arr[:, 0])
+    mean_final_score = np.mean(all_results_arr[:, 3])
+    avg_pred_count = np.mean(all_results_arr[:, 1])
+    avg_gt_count = np.mean(all_results_arr[:, 2])
 
-    print(f"\nOverall: {len(all_ious)} matched detections")
-    print(f"Mean Final IoU: {mean_final_iou:.4f}")
+    print(f"\nOverall: {len(all_results)} matched detections")
+    print(f"Average count difference (pred - gt): {avg_pred_count - avg_gt_count:.2f}")
 
-    return mean_final_iou.item()
+    return mean_final_iou.item(), mean_final_score.item()
 
 
 if __name__ == "__main__":
@@ -805,7 +826,7 @@ if __name__ == "__main__":
         ), f"Annotations directory not found: {args.annotations_dir}"
     assert args.images_dir is not None and Path(args.images_dir).exists()
 
-    mean_iou = test_pipeline_on_vrsbench(
+    mean_iou, mean_score = test_pipeline_on_vrsbench(
         annotations_dir=args.annotations_dir,
         annotations_file=args.annotations_file,
         images_dir=args.images_dir,
@@ -816,4 +837,4 @@ if __name__ == "__main__":
         viz_dir=args.viz_dir,
     )
 
-    print(f"\nFinal Mean IoU: {mean_iou:.4f}")
+    print(f"\nFinal Mean IoU: {mean_iou:.4f}, score: {mean_score:.4f}")
