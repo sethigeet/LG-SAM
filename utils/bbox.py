@@ -329,10 +329,10 @@ def denormalize_obj_corners(
 
     # Most common case: normalized [0, 1] coordinates
     if (
-        np.all(x_coords >= -0.1)
-        and np.all(x_coords <= 1.1)
-        and np.all(y_coords >= -0.1)
-        and np.all(y_coords <= 1.1)
+        np.all(x_coords >= -0.2)
+        and np.all(x_coords <= 1.2)
+        and np.all(y_coords >= -0.2)
+        and np.all(y_coords <= 1.2)
     ):
         pixel_coords = coords.copy()
         pixel_coords[:, 0] *= image_width
