@@ -15,10 +15,10 @@ from PIL import Image
 from shapely.geometry import Polygon
 from tqdm import tqdm
 
-from pipelines.remotesam_sam3_v2 import RemoteSAMSAM3V2Pipeline
+from pipelines.sam3 import SAM3Pipeline
 from utils.bbox import obb5_to_corners, obj_corner_to_polygon
 
-Model = RemoteSAMSAM3V2Pipeline
+Model = SAM3Pipeline
 
 
 def polygon_iou(poly1: Polygon, poly2: Polygon) -> float:

@@ -9,7 +9,7 @@ from pipelines.base import BasePipeline
 from utils.image import load_image
 
 
-class RemoteSAMSegmenter(BasePipeline):
+class RemoteSAMPipeline(BasePipeline):
     """Wrapper for RemoteSAM segmentation model."""
 
     def __init__(self, device: Optional[torch.device | str] = None):
@@ -29,13 +29,6 @@ class RemoteSAMSegmenter(BasePipeline):
         - self.sam3: The SAM3Segmenter instance
         """
         self.model = RemoteSAM(device=self.device)
-
-    def load_models(self):
-        """Load all models. Override in subclass if custom loading logic is needed."""
-        if not self._models_loaded:
-            if hasattr(self, "model") and hasattr(self.model, "load"):
-                self.model.load()
-            self._models_loaded = True
 
     def process_batch(
         self,
@@ -66,13 +59,11 @@ class RemoteSAMSegmenter(BasePipeline):
             text_prompts,
             bbox_type="obb",
         )
-        print(bboxes_list, scores_list)
 
         results = []
         for idx, (bboxes, scores) in enumerate(zip(bboxes_list, scores_list)):
             image_results = []
             for bbox, score in zip(bboxes, scores):
-                print(bbox, score)
                 image_results.append(
                     {
                         "oriented_bbox": bbox,
