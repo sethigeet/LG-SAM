@@ -88,15 +88,12 @@ class Flux2SAM3Pipeline(BasePipeline):
             if rewrite_instruction is None:
                 rewrite_instruction = "Describe the {prompt} visible in this image."
 
-            print(f"Original prompt: {text_prompt}")
-
             if "{prompt}" in rewrite_instruction:
                 final_prompt = rewrite_instruction.format(prompt=text_prompt)
             else:
                 final_prompt = f"{rewrite_instruction}\nOriginal Prompt: {text_prompt}"
 
             text_prompt = self.qwen3vl.generate(image, final_prompt)
-            print(f"Rewritten prompt: {text_prompt}")
 
         # Step 1: Generate image with FLUX2 that has a rectangle drawn around the object
         generated_image = self.flux2.generate(
@@ -189,8 +186,6 @@ class Flux2SAM3Pipeline(BasePipeline):
             if rewrite_instruction is None:
                 rewrite_instruction = "Describe the {prompt} visible in this image."
 
-            print("Rewriting prompts...")
-
             # Construct full prompts for rewriting
             rewriting_prompts = []
             for p in text_prompts:
@@ -204,7 +199,6 @@ class Flux2SAM3Pipeline(BasePipeline):
             text_prompts = self.qwen3vl.generate(pil_images, rewriting_prompts)
             if isinstance(text_prompts, str):
                 text_prompts = [text_prompts]
-            print(f"Rewritten prompts: {text_prompts}")
 
         # Step 1: Batch generate images with FLUX2 (this is the speedup)
         generated_images = self.flux2.generate(

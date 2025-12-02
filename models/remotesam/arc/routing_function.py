@@ -12,18 +12,23 @@ class LayerNormProxy(nn.Module):
         self.norm = nn.LayerNorm(dim)
 
     def forward(self, x):
-        x = einops.rearrange(x, 'b c h w -> b h w c')
+        x = einops.rearrange(x, "b c h w -> b h w c")
         x = self.norm(x)
-        return einops.rearrange(x, 'b h w c -> b c h w')
-    
+        return einops.rearrange(x, "b h w c -> b c h w")
+
 
 class RountingFunction(nn.Module):
-
     def __init__(self, in_channels, kernel_number, dropout_rate=0.2, proportion=40.0):
         super().__init__()
         self.kernel_number = kernel_number
-        self.dwc = nn.Conv2d(in_channels, in_channels, kernel_size=3, padding=1,
-                             groups=in_channels, bias=False)
+        self.dwc = nn.Conv2d(
+            in_channels,
+            in_channels,
+            kernel_size=3,
+            padding=1,
+            groups=in_channels,
+            bias=False,
+        )
         self.norm = LayerNormProxy(in_channels)
         self.relu = nn.ReLU(inplace=True)
 
@@ -32,24 +37,25 @@ class RountingFunction(nn.Module):
         self.dropout1 = nn.Dropout(dropout_rate)
         self.fc_alpha = nn.Linear(in_channels, kernel_number, bias=True)
 
-        self.dropout2= nn.Dropout(dropout_rate)
+        self.dropout2 = nn.Dropout(dropout_rate)
         self.fc_theta = nn.Linear(in_channels, kernel_number, bias=False)
 
         self.act_func = nn.Softsign()
         self.proportion = proportion / 180.0 * math.pi
-        
+
         # init weights
-        trunc_normal_(self.dwc.weight, std=.02)
-        trunc_normal_(self.fc_alpha.weight, std=.02)
-        trunc_normal_(self.fc_theta.weight, std=.02)
+        trunc_normal_(self.dwc.weight, std=0.02)
+        trunc_normal_(self.fc_alpha.weight, std=0.02)
+        trunc_normal_(self.fc_theta.weight, std=0.02)
 
     def forward(self, x):
-
         x = self.dwc(x)
         x = self.norm(x)
         x = self.relu(x)
 
-        x = self.avg_pool(x).squeeze(dim=-1).squeeze(dim=-1)  # avg_x.shape = [batch_size, Cin]
+        x = (
+            self.avg_pool(x).squeeze(dim=-1).squeeze(dim=-1)
+        )  # avg_x.shape = [batch_size, Cin]
 
         alphas = self.dropout1(x)
         alphas = self.fc_alpha(alphas)
@@ -63,5 +69,5 @@ class RountingFunction(nn.Module):
         return alphas, angles
 
     def extra_repr(self):
-        s = (f'kernel_number={self.kernel_number}')
+        s = f"kernel_number={self.kernel_number}"
         return s.format(**self.__dict__)

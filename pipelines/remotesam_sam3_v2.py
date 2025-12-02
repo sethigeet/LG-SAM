@@ -67,9 +67,7 @@ class RemoteSAMSAM3V2Pipeline(BasePipeline):
         masks, probs = self.detector.remote_sam.referring_seg_batch(
             pil_images, text_prompts, return_prob=True
         )
-        
-        print("remote sam masks: ", masks)
-        print("remote sam probs: ", probs)
+
         for idx in range(len(pil_images)):
             image_results = []
             prob = probs[idx]
@@ -95,18 +93,15 @@ class RemoteSAMSAM3V2Pipeline(BasePipeline):
 
             for cluster_idx in range(len(clusters_by_label)):
                 cluster_points = clusters_by_label[cluster_idx]
-                # print("cluster points", cluster_points)
                 masks, probs = self.sam3.segment_with_points(
                     image=pil_images[idx],
                     points=np.array(cluster_points),
                     text_prompt=text_prompt,
                 )
-                # print("masks", masks)
-                # print("probs", probs)
-                print("masks shape", masks.shape, "probs shape", probs.shape)
                 if len(masks) == 0:
                     print(f"No masks found for cluster {cluster_idx} in image {idx}")
                     continue
+
                 mask = np.max(masks, axis=0).astype(np.uint8)
                 prob = np.max(probs, axis=0)
                 bboxes = M2B(mask, prob, box_type="obb")

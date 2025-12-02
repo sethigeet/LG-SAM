@@ -288,7 +288,6 @@ def process_result(
 
     results = []
 
-    # print("Detection; ", detection_results)
     for detection_result in detection_results:
         center_x, center_y, width, height, angle = detection_result["oriented_bbox"]
         corners = obb5_to_corners(center_x, center_y, width, height, angle)

@@ -6,7 +6,6 @@ from typing import Dict, List, Literal, Optional, Tuple, Union, overload
 import numpy as np
 import torch
 from PIL import Image
-
 from sam3.model.sam3_image_processor import Sam3Processor
 from sam3.model_builder import build_sam3_image_model
 
@@ -303,7 +302,6 @@ class SAM3Segmenter:
         inference_state = self._add_points_prompt(
             points=points, labels=[1] * len(points), state=inference_state
         )
-        print("inference state", inference_state['masks_logits'])
 
         # Process outputs
         return self._process_outputs(inference_state, return_scores=return_scores)
