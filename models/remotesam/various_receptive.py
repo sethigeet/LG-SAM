@@ -162,8 +162,6 @@ class RepBlock(nn.Module):
             identity_out_2 = self.brb_identity_2(out1)
         out2 = self.brb_1x1_2(out1) + self.brb_3x3_2(out1) + identity_out_2
 
-        # print('relu')
-
         return self.sigmoid(out2)
 
 

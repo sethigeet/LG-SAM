@@ -4,14 +4,14 @@ import sys
 from PIL import Image
 from tqdm import tqdm
 
-from models import Qwen3VL
+from models.qwen3_vl_8b import Qwen3VL8B
 from prompts import BOOLEAN_ANSWER_PROMPT
 
 if len(sys.argv) != 4:
     print("Usage: python temp.py <annotations_file> <output_file> <images_dir>")
     sys.exit(1)
 
-qwen3vl = Qwen3VL()
+qwen3vl = Qwen3VL8B()
 qwen3vl.load()
 
 
@@ -50,7 +50,7 @@ print(f"Total number of items to process: {len(batch_items)}")
 for i in tqdm(range(0, len(batch_items), BATCH_SIZE)):
     batch = batch_items[i : i + BATCH_SIZE]
     answers = batch_generate(batch)
-    for (qa, _), answer in zip(batch, answers):
+    for (qa, image_path), answer in zip(batch, answers):
         if (
             "true" in answer.lower()
             or "false" in answer.lower()
@@ -79,7 +79,7 @@ for entry in annotations_entries:
             else:
                 answer = None
                 print(
-                    f"Warning: Invalid answer for {qa['question']} (image: {image_path}): {qa['answer']}"
+                    f"Warning: Invalid answer for {qa['question']} (image: {entry['image']}): {qa['answer']}"
                 )
 
             if answer is not None:

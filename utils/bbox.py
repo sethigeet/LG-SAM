@@ -4,7 +4,6 @@ from typing import Annotated, List, Optional, Tuple
 
 import cv2
 import numpy as np
-from shapely.geometry import Polygon
 
 
 def mask_to_bbox(
@@ -123,42 +122,6 @@ def mask_to_oriented_bbox(
         oriented_bboxes.append((center[0], center[1], w, h, angle))
 
     return oriented_bboxes
-
-
-def normalize_bbox(
-    bbox: Tuple[float, float, float, float], image_width: int, image_height: int
-) -> Tuple[float, float, float, float]:
-    """
-    Normalize bounding box coordinates to [0, 1] range.
-
-    Args:
-        bbox: Bounding box as (x1, y1, x2, y2)
-        image_width: Original image width
-        image_height: Original image height
-
-    Returns:
-        Normalized bounding box as (x1, y1, x2, y2) in [0, 1] range
-    """
-    x1, y1, x2, y2 = bbox
-    return (x1 / image_width, y1 / image_height, x2 / image_width, y2 / image_height)
-
-
-def denormalize_bbox(
-    bbox: Tuple[float, float, float, float], image_width: int, image_height: int
-) -> Tuple[float, float, float, float]:
-    """
-    Denormalize bounding box coordinates from [0, 1] to pixel coordinates.
-
-    Args:
-        bbox: Normalized bounding box as (x1, y1, x2, y2) in [0, 1] range
-        image_width: Target image width
-        image_height: Target image height
-
-    Returns:
-        Denormalized bounding box as (x1, y1, x2, y2) in pixel coordinates
-    """
-    x1, y1, x2, y2 = bbox
-    return (x1 * image_width, y1 * image_height, x2 * image_width, y2 * image_height)
 
 
 def corners_to_obb5(pts: list | np.ndarray) -> List[float]:
@@ -344,32 +307,32 @@ def M2B(
     return boxes
 
 
-def obj_corner_to_polygon(
-    obj_corner: List[float], image_width: int, image_height: int
-) -> Polygon:
+def denormalize_obj_corners(
+    obj_corners: List[float], image_width: int, image_height: int
+) -> List[float]:
     """
-    Convert obj_corner format to a Shapely Polygon.
+    Convert obj_corners format to pixel coordinates.
 
     Args:
-        obj_corner: List of 8 values [x1, y1, x2, y2, x3, y3, x4, y4] in normalized coordinates
+        obj_corners: List of 8 values [x1, y1, x2, y2, x3, y3, x4, y4] in normalized coordinates
         image_width: Image width in pixels
         image_height: Image height in pixels
 
     Returns:
-        Shapely Polygon object
+        List of 8 values [x1, y1, x2, y2, x3, y3, x4, y4] in pixel coordinates
     """
     # Extract coordinates
-    coords = np.array(obj_corner).reshape(4, 2).astype(float)
+    coords = np.array(obj_corners).reshape(4, 2).astype(float)
 
     x_coords = coords[:, 0]
     y_coords = coords[:, 1]
 
     # Most common case: normalized [0, 1] coordinates
     if (
-        np.all(x_coords >= -0.1)
-        and np.all(x_coords <= 1.1)
-        and np.all(y_coords >= -0.1)
-        and np.all(y_coords <= 1.1)
+        np.all(x_coords >= -0.2)
+        and np.all(x_coords <= 1.2)
+        and np.all(y_coords >= -0.2)
+        and np.all(y_coords <= 1.2)
     ):
         pixel_coords = coords.copy()
         pixel_coords[:, 0] *= image_width
@@ -384,5 +347,4 @@ def obj_corner_to_polygon(
     pixel_coords[:, 0] = np.clip(pixel_coords[:, 0], 0, image_width)
     pixel_coords[:, 1] = np.clip(pixel_coords[:, 1], 0, image_height)
 
-    # Create polygon (ensure it's closed)
-    return Polygon(pixel_coords)
+    return pixel_coords.flatten().tolist()

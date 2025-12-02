@@ -824,7 +824,6 @@ class PWAM(nn.Module):
     def forward(self, x, l_feats, l_mask):
         # input x shape: (B, H*W, dim)
         vis = self.vis_project(x.permute(0, 2, 1))  # (B, dim, H*W)
-        # print(x.shape, l.shape, l_mask.shape)
 
         lang = self.image_lang_att(x, l_feats, l_mask)  # (B, H*W, dim)
 

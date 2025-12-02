@@ -49,28 +49,30 @@ class SAM3Pipeline(BasePipeline):
 
         if not self._models_loaded:
             self.load_models()
-            
+
         image = load_image(image)
 
         masks, probs, scores = self.model.segment_text_only(
             image,  # type: ignore
             text_prompt,
-            return_scores=True
+            return_scores=True,
         )
         masks = masks.astype(np.uint8)
-        
+
         if len(masks) == 0:
             h, w = image.size[1], image.size[0]
-            return [{
-                "oriented_bbox": [w/2, h/2, h, w, -90],
-                "mask": None,
-                "score": 0.0,
-            }]
-        
+            return [
+                {
+                    "oriented_bbox": [w / 2, h / 2, h, w, -90],
+                    "mask": None,
+                    "score": 0.0,
+                }
+            ]
+
         results = []
         for mask, prob in zip(masks, probs):
             bboxes = M2B(mask, prob, box_type="obb")
-        
+
             for bbox, score in zip(bboxes, scores):
                 results.append(
                     {
