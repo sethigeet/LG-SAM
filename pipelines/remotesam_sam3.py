@@ -1,4 +1,4 @@
-from typing import List, Optional, Tuple, Union
+from typing import List, Optional, Union
 
 import numpy as np
 import torch
@@ -7,6 +7,7 @@ from PIL import Image
 from models.remotesam import RemoteSAM
 from models.sam3 import SAM3Segmenter
 from pipelines.base import BasePipeline
+from utils.bbox import M2B
 from utils.image import load_image
 
 
@@ -27,37 +28,6 @@ class RemoteSAMSAM3Pipeline(BasePipeline):
         """Initialize RemoteSAM detector and SAM 3 segmenter."""
         self.detector = RemoteSAM(device=self.device)
         self.sam3 = SAM3Segmenter(device=self.device)
-
-    def _detect_objects(
-        self,
-        image: Image.Image,
-        text_prompt: str,
-        box_threshold: float = 0.4,
-        text_threshold: float = 0.3,
-        **kwargs,
-    ) -> Tuple[List[List[float]], List[float]]:
-        """
-        Detect objects in an image using RemoteSAM.
-
-        Args:
-            image: PIL Image in RGB format
-            text_prompt: Text description of objects to detect
-            box_threshold: Confidence threshold for bounding boxes
-            text_threshold: Confidence threshold for text matching
-            **kwargs: Additional arguments (not used by RemoteSAM)
-
-        Returns:
-            Tuple of (bboxes, scores) where:
-            - bboxes: List of bounding boxes, each as [x1, y1, x2, y2]
-            - scores: List of confidence scores
-        """
-        bboxes, scores = self.detector.detect(
-            image,
-            text_prompt,
-            box_threshold=box_threshold,
-            text_threshold=text_threshold,
-        )
-        return bboxes, scores
 
     def process_batch(
         self,
@@ -85,16 +55,11 @@ class RemoteSAMSAM3Pipeline(BasePipeline):
         # Load images as PIL Images
         pil_images = [load_image(img) for img in images]
 
-        # Extract kwargs for detection
-        box_threshold = kwargs.get("box_threshold", 0.4)
-        text_threshold = kwargs.get("text_threshold", 0.3)
-
         # Run batched detection
         bboxes_list, scores_list = self.detector.detect_batch(
-            images=pil_images,
+            images=pil_images,  # type: ignore
             text_prompts=text_prompts,
-            box_threshold=box_threshold,
-            text_threshold=text_threshold,
+            bbox_type="hbb",
         )
 
         # Process each image's results (SAM3 segmentation is per-image)
@@ -102,32 +67,37 @@ class RemoteSAMSAM3Pipeline(BasePipeline):
         for idx, (img, bboxes, scores) in enumerate(
             zip(pil_images, bboxes_list, scores_list)
         ):
-            if len(bboxes) == 0:
-                results.append([])
-                continue
-
-            # Get the corresponding text prompt
+            # For each image, segment each bbox with SAM3 and choose the best segment mask for each bbox
             prompt = text_prompts[idx]
+            image_results = []
+            for bbox, score1 in zip(bboxes, scores):
+                masks, probs, scores = self.sam3.segment(
+                    img, [bbox], prompt, return_scores=True
+                )
+                i = np.argmax(scores)
+                mask = masks[i]
+                prob = probs[i]
+                score2 = scores[i]
+                oriented_bboxes = M2B(mask, prob, box_type="obb")
+                if len(oriented_bboxes) > 0:
+                    oriented_bbox = oriented_bboxes[0]
+                else:
+                    oriented_bbox = (
+                        (bbox[0] + bbox[2]) / 2,
+                        (bbox[1] + bbox[3]) / 2,
+                        bbox[3] - bbox[1],
+                        bbox[2] - bbox[0],
+                        -90.0,
+                    )
 
-            # Segment using SAM3
-            segment_output = self.sam3.segment(
-                img, bboxes, prompt, return_confidence=True
-            )
-            if isinstance(segment_output, tuple):
-                masks, confidence_maps = segment_output
-            else:
-                masks = segment_output
-                confidence_maps = None
-
-            # Calculate oriented bboxes
-            oriented_bboxes = self._calculate_oriented_bboxes(
-                bboxes, masks, confidence_maps
-            )
-
-            # Create result dicts
-            image_results = self._create_result_dicts(
-                bboxes, masks, scores, oriented_bboxes, confidence_maps
-            )
+                image_results.append(
+                    {
+                        "initial_bbox": bbox,
+                        "mask": mask,
+                        "oriented_bbox": oriented_bbox,
+                        "score": score1 * score2,
+                    }
+                )
             results.append(image_results)
 
         return results

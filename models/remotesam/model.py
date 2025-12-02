@@ -8,15 +8,17 @@ from transformers import BertModel, BertTokenizer
 
 from .backbone import MultiModalSwinTransformer
 from .mask_predictor import SimpleDecoding
-from .utils import M2B
 
-transform = transforms.Compose(
-    [
-        transforms.Resize((896, 896)),
-        transforms.ToTensor(),
-        transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
-    ]
-)
+
+def transform_image(image: Image.Image) -> torch.Tensor:
+    return transforms.Compose(
+        [
+            transforms.Resize((896, 896)),
+            transforms.ToTensor(),
+            transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+        ]
+    )(image)  # type: ignore
+
 
 DEFAULT_ARGS = {
     "bert_tokenizer": "bert-base-uncased",
@@ -143,11 +145,13 @@ class RemoteSAM:
         self.MLC_balance_factor = MLC_balance_factor
         self.MCC_balance_factor = MCC_balance_factor
 
-    def referring_seg(self, *, image: Image.Image, sentence: str, return_prob=False):
-        original_image_size = image.size
-        image = transform(image).unsqueeze(0).to(self.device)
+    def referring_seg(
+        self, original_image: Image.Image, text_prompt: str, return_prob=False
+    ):
+        original_image_size = original_image.size
+        image = transform_image(original_image).unsqueeze(0).to(self.device)
 
-        inputs, attentions = embed_sentences([sentence])
+        inputs, attentions = embed_sentences([text_prompt])
         inputs = inputs[0].to(self.device)
         attentions = attentions[0].to(self.device)
 
@@ -171,21 +175,21 @@ class RemoteSAM:
             return mask
 
     def referring_seg_batch(
-        self, *, images: list[Image.Image], sentences: list[str], return_prob=False
+        self, images: list[Image.Image], text_prompts: list[str], return_prob=False
     ):
         """
         Process a batch of images and sentences for referring segmentation.
 
         Args:
             images: List of PIL Images
-            sentences: List of text sentences (must match length of images)
+            text_prompts: List of text prompts (must match length of images)
             return_prob: Whether to return probability maps
 
         Returns:
             If return_prob=False: List of masks (numpy arrays)
             If return_prob=True: Tuple of (masks, probs) where each is a list
         """
-        if len(images) != len(sentences):
+        if len(images) != len(text_prompts):
             raise ValueError("Number of images and sentences must match")
 
         if len(images) == 0:
@@ -197,11 +201,11 @@ class RemoteSAM:
         # Transform and stack images
         image_batch = []
         for img in images:
-            image_batch.append(transform(img))
+            image_batch.append(transform_image(img))
         image_batch = torch.stack(image_batch).to(self.device)
 
         # Embed sentences
-        inputs, attentions = embed_sentences(sentences)
+        inputs, attentions = embed_sentences(text_prompts)
         inputs = inputs.to(self.device)
         attentions = attentions.to(self.device)
 
@@ -241,59 +245,3 @@ class RemoteSAM:
             return masks, probs
         else:
             return masks
-
-    def visual_grounding(self, *, image: Image.Image, sentence: str):
-        mask, prob = self.referring_seg(
-            image=image, sentence=sentence, return_prob=True
-        )
-
-        boxes = M2B(mask, prob, box_type="obb")
-
-        if len(boxes) > 0:
-            xmin = min(pred[0] for pred in boxes)
-            ymin = min(pred[1] for pred in boxes)
-            xmax = max(pred[2] for pred in boxes)
-            ymax = max(pred[3] for pred in boxes)
-            return [xmin, ymin, xmax, ymax]
-        else:
-            return None
-
-    def visual_grounding_batch(
-        self, *, images: list[Image.Image], sentences: list[str]
-    ):
-        """
-        Process a batch of images and sentences for visual grounding.
-
-        Args:
-            images: List of PIL Images
-            sentences: List of text sentences (must match length of images)
-
-        Returns:
-            List of bounding boxes, each as [xmin, ymin, xmax, ymax] or None if no detection
-        """
-        if len(images) != len(sentences):
-            raise ValueError("Number of images and sentences must match")
-
-        if len(images) == 0:
-            return []
-
-        # Get masks and probs for the batch
-        masks, probs = self.referring_seg_batch(
-            images=images, sentences=sentences, return_prob=True
-        )
-
-        # Process each image
-        results = []
-        for mask, prob in zip(masks, probs):
-            boxes = M2B(mask, prob, box_type="obb")
-
-            if len(boxes) > 0:
-                xmin = min(pred[0] for pred in boxes)
-                ymin = min(pred[1] for pred in boxes)
-                xmax = max(pred[2] for pred in boxes)
-                ymax = max(pred[3] for pred in boxes)
-                results.append([xmin, ymin, xmax, ymax])
-            else:
-                results.append(None)
-
-        return results

@@ -6,6 +6,7 @@ from typing import List, Literal, Optional, Tuple, Union, overload
 import numpy as np
 import torch
 from PIL import Image
+
 from sam3.model.sam3_image_processor import Sam3Processor
 from sam3.model_builder import build_sam3_image_model
 
@@ -28,25 +29,6 @@ class SAM3Segmenter:
         )
         self._loaded = False
 
-    @staticmethod
-    def _prepare_mask_output(mask: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-        """
-        Produce both a binary mask and a confidence map normalized to [0, 1].
-        """
-        mask_array = np.squeeze(np.array(mask))
-        if mask_array.ndim > 2 and mask_array.shape[0] == 1:
-            mask_array = mask_array[0]
-
-        confidence_map = mask_array.astype(np.float32)
-        max_val = confidence_map.max() if confidence_map.size > 0 else 0.0
-        if max_val > 1.0:
-            confidence_map = confidence_map / 255.0
-        confidence_map = np.nan_to_num(confidence_map, nan=0.0, posinf=1.0, neginf=0.0)
-        confidence_map = np.clip(confidence_map, 0.0, 1.0)
-
-        binary_mask = (confidence_map >= 0.5).astype(np.uint8)
-        return binary_mask, confidence_map
-
     def load(self):
         """Load the SAM 3 model and processor."""
         if self._loaded:
@@ -60,24 +42,43 @@ class SAM3Segmenter:
         self._loaded = True
         print(f"SAM 3 model loaded on {self.device}")
 
+    @overload
     def segment(
         self,
         image: Union[Image.Image, np.ndarray],
         bboxes: List[List[float]],
         text_prompt: str,
-        return_confidence: bool = False,
-    ) -> Union[List[np.ndarray], Tuple[List[np.ndarray], List[np.ndarray]]]:
+        return_scores: Literal[False] = False,
+    ) -> Tuple[np.ndarray, np.ndarray]: ...
+    @overload
+    def segment(
+        self,
+        image: Union[Image.Image, np.ndarray],
+        bboxes: List[List[float]],
+        text_prompt: str,
+        return_scores: Literal[True],
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]: ...
+
+    def segment(
+        self,
+        image: Union[Image.Image, np.ndarray],
+        bboxes: List[List[float]],
+        text_prompt: str,
+        return_scores: bool = False,
+    ) -> Union[
+        Tuple[np.ndarray, np.ndarray], Tuple[np.ndarray, np.ndarray, np.ndarray]
+    ]:
         """
         Generate segmentation masks from bounding boxes.
 
         Args:
             image: PIL Image or numpy array
             bboxes: List of bounding boxes, each as [x1, y1, x2, y2] in pixel coordinates
-            return_confidence: When True, also return per-pixel confidence maps
+            return_scores: When True, also return per-pixel scores
 
         Returns:
-            List of binary segmentation masks. When return_confidence is True, returns
-            a tuple of (masks, confidence_maps).
+            Tuple of (masks, probs). When return_scores is True, returns
+            a tuple of (masks, probs, scores).
         """
         if not self._loaded:
             self.load()
@@ -95,7 +96,8 @@ class SAM3Segmenter:
         )
 
         masks = []
-        confidence_maps = []
+        probs = []
+        scores = []
 
         # Process each bounding box
         for bbox in bboxes:
@@ -120,24 +122,15 @@ class SAM3Segmenter:
             )
 
             # Extract masks from output
-            if "masks" in output and len(output["masks"]) > 0:
-                # Get the first (best) mask
-                raw_mask = output["masks"][0]
-                if isinstance(raw_mask, torch.Tensor):
-                    raw_mask = raw_mask.cpu().numpy()
+            for i in range(len(output["masks"])):
+                masks.append(output["masks"][i].squeeze(0).cpu().numpy())
+                probs.append(output["masks_logits"][i].squeeze(0).cpu().numpy())
+                scores.append(output["scores"][i].squeeze(0).cpu().numpy())
 
-                binary_mask, confidence_map = self._prepare_mask_output(raw_mask)
-                masks.append(binary_mask)
-                confidence_maps.append(confidence_map)
-            else:
-                # Return empty mask if no segmentation found
-                h, w = image.size[1], image.size[0]
-                masks.append(np.zeros((h, w), dtype=np.uint8))
-                confidence_maps.append(np.zeros((h, w), dtype=np.float32))
+            if return_scores:
+                return np.array(masks), np.array(probs), np.array(scores)
 
-        if return_confidence:
-            return masks, confidence_maps
-        return masks
+        return np.array(masks), np.array(probs)
 
     @overload
     def segment_text_only(
@@ -203,29 +196,3 @@ class SAM3Segmenter:
             return np.array(masks), np.array(probs), np.array(scores)
 
         return np.array(masks), np.array(probs)
-
-    def segment_with_points(
-        self,
-        image: Union[Image.Image, np.ndarray],
-        text_prompt: str,
-        points: List[Tuple[int, int]],
-        labels: List[int],
-    ):
-        """Segment using text and geometric prompts (points). Not implemented yet."""
-
-        if not self._loaded:
-            self.load()
-
-        inference_state = self.processor.set_image(image)
-        inference_state = self.processor.set_text_prompt(
-            prompt=text_prompt, state=inference_state
-        )
-
-        output = self.processor.add_point_prompt(
-            points=points, labels=labels, state=inference_state
-        )
-
-        masks = output["masks"]
-        confidence_maps = output["masks_logits"]
-
-        return masks, confidence_maps

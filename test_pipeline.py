@@ -15,103 +15,10 @@ from PIL import Image
 from shapely.geometry import Polygon, box
 from tqdm import tqdm
 
-# from pipelines.qwen_remotesam_sam3 import QwenRemoteSAMSAM3Pipeline
-from pipelines.remotesam import RemoteSAMBSegmenter
+from pipelines.remotesam_sam3 import RemoteSAMSAM3Pipeline
+from utils.bbox import obb5_to_corners, obj_corner_to_polygon
 
-
-def oriented_bbox_to_corners(
-    center_x: float,
-    center_y: float,
-    width: float,
-    height: float,
-    angle_degrees: float,
-) -> np.ndarray:
-    """
-    Convert oriented bounding box to 4 corner points.
-
-    Args:
-        center_x: Center x coordinate
-        center_y: Center y coordinate
-        width: Width of the box
-        height: Height of the box
-        angle_degrees: Rotation angle in degrees
-
-    Returns:
-        Array of shape (4, 2) with corner coordinates [[x1, y1], [x2, y2], [x3, y3], [x4, y4]]
-    """
-    # Convert angle to radians
-    angle_rad = np.deg2rad(angle_degrees)
-
-    # Half dimensions
-    half_w = width / 2.0
-    half_h = height / 2.0
-
-    # Define corners relative to center (before rotation)
-    corners = np.array(
-        [
-            [-half_w, -half_h],  # top-left
-            [half_w, -half_h],  # top-right
-            [half_w, half_h],  # bottom-right
-            [-half_w, half_h],  # bottom-left
-        ]
-    )
-
-    # Rotation matrix
-    cos_a = np.cos(angle_rad)
-    sin_a = np.sin(angle_rad)
-    rotation_matrix = np.array([[cos_a, -sin_a], [sin_a, cos_a]])
-
-    # Rotate corners
-    rotated_corners = corners @ rotation_matrix.T
-
-    # Translate to center
-    corners = rotated_corners + np.array([center_x, center_y])
-
-    return corners
-
-
-def obj_corner_to_polygon(
-    obj_corner: List[float], image_width: int, image_height: int
-) -> Polygon:
-    """
-    Convert obj_corner format to a Shapely Polygon.
-
-    Args:
-        obj_corner: List of 8 values [x1, y1, x2, y2, x3, y3, x4, y4] in normalized coordinates
-        image_width: Image width in pixels
-        image_height: Image height in pixels
-
-    Returns:
-        Shapely Polygon object
-    """
-    # Extract coordinates
-    coords = np.array(obj_corner).reshape(4, 2).astype(float)
-
-    x_coords = coords[:, 0]
-    y_coords = coords[:, 1]
-
-    # Most common case: normalized [0, 1] coordinates
-    if (
-        np.all(x_coords >= -0.1)
-        and np.all(x_coords <= 1.1)
-        and np.all(y_coords >= -0.1)
-        and np.all(y_coords <= 1.1)
-    ):
-        pixel_coords = coords.copy()
-        pixel_coords[:, 0] *= image_width
-        pixel_coords[:, 1] *= image_height
-    else:
-        # Fallback: assume already in pixel coordinates or use clipping
-        pixel_coords = coords.copy()
-        pixel_coords[:, 0] = np.clip(pixel_coords[:, 0], 0, image_width)
-        pixel_coords[:, 1] = np.clip(pixel_coords[:, 1], 0, image_height)
-
-    # Ensure coordinates are within image bounds
-    pixel_coords[:, 0] = np.clip(pixel_coords[:, 0], 0, image_width)
-    pixel_coords[:, 1] = np.clip(pixel_coords[:, 1], 0, image_height)
-
-    # Create polygon (ensure it's closed)
-    return Polygon(pixel_coords)
+Model = RemoteSAMSAM3Pipeline
 
 
 def polygon_iou(poly1: Polygon, poly2: Polygon) -> float:
@@ -222,56 +129,54 @@ def visualize_result(
         vis_generated_image = cv2.cvtColor(np.array(generated_image), cv2.COLOR_RGB2BGR)
 
     # Draw ground truth polygon (blue)
-    if gt_poly.is_valid:
-        try:
-            # Extract coordinates
-            if gt_poly.geom_type == "Polygon":
-                x, y = gt_poly.exterior.xy
-                points = np.array(list(zip(x, y)), dtype=np.int32)
+    if gt_poly.geom_type == "Polygon":
+        x, y = gt_poly.exterior.xy
+        points = np.array(list(zip(x, y)), dtype=np.int32)
+        cv2.polylines(
+            vis_image, [points], isClosed=True, color=(255, 0, 0), thickness=2
+        )
+        if vis_generated_image is not None:
+            cv2.polylines(
+                vis_generated_image,
+                [points],
+                isClosed=True,
+                color=(255, 0, 0),
+                thickness=2,
+            )
+    elif gt_poly.geom_type == "MultiPolygon":
+        for poly in gt_poly.geoms:  # type: ignore
+            x, y = poly.exterior.xy
+            points = np.array(list(zip(x, y)), dtype=np.int32)
+            cv2.polylines(
+                vis_image,
+                [points],
+                isClosed=True,
+                color=(255, 0, 0),
+                thickness=2,
+            )
+            if vis_generated_image is not None:
                 cv2.polylines(
-                    vis_image, [points], isClosed=True, color=(255, 0, 0), thickness=2
+                    vis_generated_image,
+                    [points],
+                    isClosed=True,
+                    color=(255, 0, 0),
+                    thickness=2,
                 )
-                if vis_generated_image is not None:
-                    cv2.polylines(
-                        vis_generated_image,
-                        [points],
-                        isClosed=True,
-                        color=(255, 0, 0),
-                        thickness=2,
-                    )
-            elif gt_poly.geom_type == "MultiPolygon":
-                for poly in gt_poly.geoms:  # type: ignore
-                    x, y = poly.exterior.xy
-                    points = np.array(list(zip(x, y)), dtype=np.int32)
-                    cv2.polylines(
-                        vis_image,
-                        [points],
-                        isClosed=True,
-                        color=(255, 0, 0),
-                        thickness=2,
-                    )
-                    if vis_generated_image is not None:
-                        cv2.polylines(
-                            vis_generated_image,
-                            [points],
-                            isClosed=True,
-                            color=(255, 0, 0),
-                            thickness=2,
-                        )
-        except Exception as e:
-            print(f"Error drawing GT polygon: {e}")
 
     # Draw initial bbox (yellow)
-    x1, y1, x2, y2 = result["initial_bbox"]
-    cv2.rectangle(vis_image, (int(x1), int(y1)), (int(x2), int(y2)), (0, 255, 255), 2)
-    if vis_generated_image is not None:
+    if result.get("initial_bbox", None) is not None:
+        x1, y1, x2, y2 = result["initial_bbox"]
         cv2.rectangle(
-            vis_generated_image,
-            (int(x1), int(y1)),
-            (int(x2), int(y2)),
-            (0, 255, 255),
-            2,
+            vis_image, (int(x1), int(y1)), (int(x2), int(y2)), (0, 255, 255), 2
         )
+        if vis_generated_image is not None:
+            cv2.rectangle(
+                vis_generated_image,
+                (int(x1), int(y1)),
+                (int(x2), int(y2)),
+                (0, 255, 255),
+                2,
+            )
 
     # Draw oriented bbox (green)
     center_x, center_y, width, height, angle = result["oriented_bbox"]
@@ -283,7 +188,7 @@ def visualize_result(
         cv2.drawContours(vis_generated_image, [box_points], 0, (0, 255, 0), 2)  # type: ignore
 
     # Overlay mask
-    mask = result["mask"]
+    mask = result.get("mask", None)
     if mask is not None:
         colored_mask = np.zeros_like(vis_image, dtype=np.uint8)
         colored_mask[mask == 1] = [0, 255, 0]
@@ -295,10 +200,16 @@ def visualize_result(
 
     # Add header with text and legend
     header_height = 100
-    header = np.zeros((header_height, vis_image.shape[1], 3), dtype=np.uint8)
-    if vis_generated_image is not None:
-        header = np.zeros((header_height, vis_image.shape[1] * 2, 3), dtype=np.uint8)
-
+    header = np.zeros(
+        (
+            header_height,
+            vis_image.shape[1]
+            if vis_generated_image is None
+            else vis_image.shape[1] * 2,
+            3,
+        ),
+        dtype=np.uint8,
+    )
     font = cv2.FONT_HERSHEY_SIMPLEX
     font_scale = 0.7
     font_thickness = 1
@@ -392,7 +303,7 @@ def process_result(
 
     # Convert predictions to polygons
     center_x, center_y, width, height, angle = best_oriented_bbox
-    corners = oriented_bbox_to_corners(center_x, center_y, width, height, angle)
+    corners = obb5_to_corners(center_x, center_y, width, height, angle)
 
     if viz_dir:
         output_filename = f"{Path(ann_filename).stem}_{obj_idx}.png"
@@ -428,8 +339,7 @@ def flush_batch(
     batch_images: List[Image.Image],
     batch_prompts: List[str],
     batch_metadata: List[Tuple[str, Polygon, str, int]],
-    pipeline: RemoteSAMBSegmenter,
-    rewrite_prompt: bool,
+    pipeline: Model,
     results: Dict[str, List[Tuple[float, float]]],
     viz_dir: Optional[str] = None,
 ) -> None:
@@ -439,11 +349,10 @@ def flush_batch(
     try:
         # Run batched inference
         batch_results = pipeline.process_batch(
-            batch_images,
+            batch_images,  # type: ignore
             batch_prompts,
-            # rewrite_prompt=rewrite_prompt,
         )
-        
+
         print(batch_results)
 
         # Process results
@@ -458,7 +367,6 @@ def flush_batch(
                     batch_images[i], detection_results, batch_metadata[i], viz_dir
                 )
             )
-
     except Exception as e:
         print(f"Error in batch processing: {e}\n{traceback.format_exc()}")
     finally:
@@ -472,12 +380,9 @@ def process_annotation_batch(
     ann_file_paths: List[str],
     images_dir: str,
     gpu_id: int,
-    box_threshold: float,
-    text_threshold: float,
     progress_counter: Optional[Any] = None,
     batch_size: int = 4,
     viz_dir: Optional[str] = None,
-    rewrite_prompt: bool = False,
 ) -> List[Tuple[str, List[float]]]:
     """
     Process a batch of annotation files using batched inference.
@@ -486,12 +391,9 @@ def process_annotation_batch(
         ann_file_paths: List of paths to annotation JSON files
         images_dir: Directory containing images
         gpu_id: GPU ID to use (0, 1, 2, etc.)
-        box_threshold: Confidence threshold for bounding boxes
-        text_threshold: Confidence threshold for text matching
         progress_counter: Shared counter for progress tracking
         batch_size: Number of image-prompt pairs to process in parallel
         viz_dir: Directory to save visualizations (optional)
-        rewrite_prompt: Whether to rewrite the prompt
 
     Returns:
         List of tuples (annotation_filename, list_of_ious)
@@ -509,7 +411,7 @@ def process_annotation_batch(
         device = "cpu"
 
     # Initialize pipeline for this GPU (load once for the batch)
-    pipeline = RemoteSAMBSegmenter(device=device)
+    pipeline = Model(device=device)
     pipeline.load_models()
 
     results = {}  # Map filename to list of IOUs
@@ -582,7 +484,6 @@ def process_annotation_batch(
                     batch_prompts,
                     batch_metadata,
                     pipeline,
-                    rewrite_prompt,
                     results,
                     viz_dir,
                 )
@@ -596,7 +497,6 @@ def process_annotation_batch(
         batch_prompts,
         batch_metadata,
         pipeline,
-        rewrite_prompt,
         results,
         viz_dir,
     )
@@ -608,12 +508,9 @@ def process_annotation_objects_batch(
     ann_objects: List[dict],
     images_dir: str,
     gpu_id: int,
-    box_threshold: float,
-    text_threshold: float,
     progress_counter: Optional[Any] = None,
     batch_size: int = 4,
     viz_dir: Optional[str] = None,
-    rewrite_prompt: bool = False,
 ) -> List[Tuple[str, List[float]]]:
     """
     Process a batch of annotation objects using batched inference.
@@ -622,12 +519,9 @@ def process_annotation_objects_batch(
         ann_objects: List of annotation objects (dicts with 'image', 'objects', etc.)
         images_dir: Directory containing images
         gpu_id: GPU ID to use (0, 1, 2, etc.)
-        box_threshold: Confidence threshold for bounding boxes
-        text_threshold: Confidence threshold for text matching
         progress_counter: Shared counter for progress tracking
         batch_size: Number of image-prompt pairs to process in parallel
         viz_dir: Directory to save visualizations (optional)
-        rewrite_prompt: Whether to rewrite the prompt
 
     Returns:
         List of tuples (annotation_identifier, list_of_ious)
@@ -645,7 +539,7 @@ def process_annotation_objects_batch(
         device = "cpu"
 
     # Initialize pipeline for this GPU (load once for the batch)
-    pipeline = RemoteSAMBSegmenter(device=device)
+    pipeline = Model(device=device)
     pipeline.load_models()
 
     results = {}  # Map identifier to list of IOUs
@@ -723,7 +617,6 @@ def process_annotation_objects_batch(
                     batch_prompts,
                     batch_metadata,
                     pipeline,
-                    rewrite_prompt,
                     results,
                     viz_dir,
                 )
@@ -737,7 +630,6 @@ def process_annotation_objects_batch(
         batch_prompts,
         batch_metadata,
         pipeline,
-        rewrite_prompt,
         results,
         viz_dir,
     )
@@ -749,14 +641,11 @@ def test_pipeline_on_vrsbench(
     annotations_dir: Optional[str] = "data/vrsbench/annotations",
     annotations_file: Optional[str] = "data/vrsbench/annotations.json",
     images_dir: str = "data/vrsbench/images",
-    box_threshold: float = 0.4,
-    text_threshold: float = 0.3,
     num_gpus: Optional[int] = None,
     num_workers_per_gpu: int = 2,
     num_images: Optional[int] = None,
     batch_size: int = 4,
     viz_dir: Optional[str] = None,
-    rewrite_prompt: bool = False,
 ) -> float:
     """
     Test the pipeline on vrsbench data and calculate mean IoU with parallel processing.
@@ -765,13 +654,10 @@ def test_pipeline_on_vrsbench(
         annotations_dir: Directory containing annotation JSON files (used if annotations_file is None)
         annotations_file: JSON file containing an array of annotation objects (alternative to annotations_dir)
         images_dir: Directory containing images
-        box_threshold: Confidence threshold for bounding boxes
-        text_threshold: Confidence threshold for text matching
         num_gpus: Number of GPUs to use (None = auto-detect)
         num_workers_per_gpu: Number of worker processes per GPU
         batch_size: Batch size for inference
         viz_dir: Directory to save visualizations
-        rewrite_prompt: Whether to rewrite the prompt
 
     Returns:
         Mean IoU score
@@ -876,11 +762,8 @@ def test_pipeline_on_vrsbench(
                             batch_objects,
                             images_dir,
                             gpu_id,
-                            box_threshold,
-                            text_threshold,
                             batch_size,
                             viz_dir,
-                            rewrite_prompt,
                         )
                     )
 
@@ -913,11 +796,8 @@ def test_pipeline_on_vrsbench(
                             batch_files,
                             images_dir,
                             gpu_id,
-                            box_threshold,
-                            text_threshold,
                             batch_size,
                             viz_dir,
-                            rewrite_prompt,
                         )
                     )
 
@@ -953,23 +833,17 @@ def test_pipeline_on_vrsbench(
             batch_data,
             images_dir_arg,
             gpu_id,
-            box_thresh,
-            text_thresh,
             batch_size_arg,
             viz_dir_arg,
-            rewrite_prompt_arg,
         ) = task
         tasks_with_progress.append(
             (
                 batch_data,
                 images_dir_arg,
                 gpu_id,
-                box_thresh,
-                text_thresh,
                 progress_counter,
                 batch_size_arg,
                 viz_dir_arg,
-                rewrite_prompt_arg,
             )
         )
 
@@ -1091,18 +965,6 @@ if __name__ == "__main__":
         help="Directory containing images",
     )
     parser.add_argument(
-        "--box_threshold",
-        type=float,
-        default=0.1,
-        help="Confidence threshold for bounding boxes",
-    )
-    parser.add_argument(
-        "--text_threshold",
-        type=float,
-        default=0.1,
-        help="Confidence threshold for text matching",
-    )
-    parser.add_argument(
         "--num_gpus",
         type=int,
         default=None,
@@ -1132,11 +994,6 @@ if __name__ == "__main__":
         default=None,
         help="Directory to save visualizations (default: None, no visualization)",
     )
-    parser.add_argument(
-        "--rewrite_prompt",
-        action="store_true",
-        help="Whether to rewrite the prompt using Qwen3-VL",
-    )
 
     args = parser.parse_args()
 
@@ -1144,16 +1001,6 @@ if __name__ == "__main__":
     assert args.num_gpus is None or args.num_gpus > 0
     assert args.num_workers_per_gpu is None or args.num_workers_per_gpu > 0
     assert args.batch_size > 0
-    assert (
-        args.box_threshold is not None
-        and args.box_threshold >= 0.0
-        and args.box_threshold <= 1.0
-    )
-    assert (
-        args.text_threshold is not None
-        and args.text_threshold >= 0.0
-        and args.text_threshold <= 1.0
-    )
     # Validate that either annotations_file or annotations_dir is provided (mutually exclusive)
     # Note: argparse's mutually_exclusive_group prevents both from being explicitly provided,
     # but annotations_dir may still have its default value even if annotations_file is provided.
@@ -1175,14 +1022,11 @@ if __name__ == "__main__":
         annotations_dir=args.annotations_dir,
         annotations_file=args.annotations_file,
         images_dir=args.images_dir,
-        box_threshold=args.box_threshold,
-        text_threshold=args.text_threshold,
         num_gpus=args.num_gpus,
         num_workers_per_gpu=args.num_workers_per_gpu,
         num_images=args.num_images,
         batch_size=args.batch_size,
         viz_dir=args.viz_dir,
-        rewrite_prompt=args.rewrite_prompt,
     )
 
     print(f"\nFinal Mean IoU: {mean_iou:.4f}")

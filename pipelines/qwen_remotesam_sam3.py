@@ -7,11 +7,10 @@ from PIL import Image
 from models.qwen3_vl import Qwen3VL
 from models.qwen_image_edit import QwenImageEditGenerator
 from models.remotesam import RemoteSAM
-from models.remotesam.utils import M2B
 from models.sam3 import SAM3Segmenter
 from pipelines.base import BasePipeline
 from prompts import REWRITE_PROMPT
-from utils.bbox import corners_to_obb5
+from utils.bbox import M2B, corners_to_obb5
 from utils.image import load_image, remove_haziness
 
 
@@ -54,9 +53,6 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
             # if hasattr(self, "qwen3vl") and hasattr(self.qwen3vl, "load"):
             #     self.qwen3vl.load()
             self._models_loaded = True
-
-    def _detect_objects(self, image: Image.Image, text_prompt: str, **kwargs):
-        raise NotImplementedError("This method is not implemented for this pipeline.")
 
     def process_image(
         self,
@@ -194,7 +190,7 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
                 # Use RemoteSAM for larger crops
                 masks, probs = self.remotesam.remote_sam.referring_seg_batch(
                     images=[cropped_image],
-                    sentences=[text_prompt],
+                    text_prompts=[text_prompt],
                     return_prob=True,
                 )
                 if len(masks) > 0:
