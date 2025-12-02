@@ -6,7 +6,7 @@ import time
 import traceback
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import cv2
 import numpy as np
@@ -16,22 +16,33 @@ from shapely.geometry import Polygon
 from tqdm import tqdm
 
 from pipelines.sam3 import SAM3Pipeline
-from utils.bbox import obb5_to_corners, obj_corner_to_polygon
+from utils.bbox import denormalize_obj_corners, obb5_to_corners
 
 Model = SAM3Pipeline
 
 
-def polygon_iou(poly1: Polygon, poly2: Polygon) -> float:
+def obj_corners_iou(
+    obj_corners1: Union[List[float], np.ndarray],
+    obj_corners2: Union[List[float], np.ndarray],
+) -> float:
     """
-    Calculate IoU between two polygons.
+    Calculate IoU between two object corners.
 
     Args:
-        poly1: First polygon
-        poly2: Second polygon
+        obj_corners1: First object corners
+        obj_corners2: Second object corners
 
     Returns:
         IoU value between 0 and 1
     """
+    if isinstance(obj_corners1, list):
+        obj_corners1 = np.array(obj_corners1)
+    if isinstance(obj_corners2, list):
+        obj_corners2 = np.array(obj_corners2)
+
+    poly1 = Polygon(obj_corners1.reshape(4, 2))
+    poly2 = Polygon(obj_corners2.reshape(4, 2))
+
     if not poly1.is_valid or not poly2.is_valid:
         # Try to fix invalid polygons
         poly1 = poly1.buffer(0)
@@ -54,26 +65,26 @@ def polygon_iou(poly1: Polygon, poly2: Polygon) -> float:
 
 
 def match_predictions_to_ground_truth(
-    pred_polygons: List[Polygon], gt_polygons: List[Polygon]
+    pred_obj_corners: List[List[float]], gt_obj_corners: List[List[float]]
 ) -> List[Tuple[int, int, float]]:
     """
-    Match predicted polygons to ground truth polygons using greedy IoU matching.
+    Match predicted object corners to ground truth object corners using greedy IoU matching.
 
     Args:
-        pred_polygons: List of predicted polygons
-        gt_polygons: List of ground truth polygons
+        pred_obj_corners: List of predicted object corners
+        gt_obj_corners: List of ground truth object corners
 
     Returns:
         List of tuples (pred_idx, gt_idx, iou) for matched pairs
     """
-    if len(pred_polygons) == 0 or len(gt_polygons) == 0:
+    if len(pred_obj_corners) == 0 or len(gt_obj_corners) == 0:
         return []
 
     # Calculate IoU matrix
-    iou_matrix = np.zeros((len(pred_polygons), len(gt_polygons)))
-    for i, pred_poly in enumerate(pred_polygons):
-        for j, gt_poly in enumerate(gt_polygons):
-            iou_matrix[i, j] = polygon_iou(pred_poly, gt_poly)
+    iou_matrix = np.zeros((len(pred_obj_corners), len(gt_obj_corners)))
+    for i, pred_obj_corner in enumerate(pred_obj_corners):
+        for j, gt_obj_corner in enumerate(gt_obj_corners):
+            iou_matrix[i, j] = obj_corners_iou(pred_obj_corner, gt_obj_corner)
 
     # Greedy matching: match highest IoU pairs first
     matches = []
@@ -102,7 +113,7 @@ def visualize_result(
     image: Image.Image,
     results: list[dict],
     referring_sentence: str,
-    gt_polys: List[Polygon],
+    gt_obj_corners: List[List[float]],
     output_path: str,
     generated_image: Optional[Image.Image] = None,
 ) -> None:
@@ -113,7 +124,7 @@ def visualize_result(
         image: Original image
         results: List of detection result dictionaries
         referring_sentence: The text prompt used for detection
-        gt_polys: List of ground truth polygons
+        gt_obj_corners: List of ground truth object corners
         output_path: Path to save the visualization
         generated_image: Generated image (optional)
     """
@@ -128,41 +139,20 @@ def visualize_result(
             )
         vis_generated_image = cv2.cvtColor(np.array(generated_image), cv2.COLOR_RGB2BGR)
 
-    # Draw ground truth polygon (blue)
-    for gt_poly in gt_polys:
-        if gt_poly.geom_type == "Polygon":
-            x, y = gt_poly.exterior.xy
-            points = np.array(list(zip(x, y)), dtype=np.int32)
+    # Draw ground truth object corners (blue)
+    for gt_obj_corner in gt_obj_corners:
+        points = np.array(gt_obj_corner).reshape(4, 2)
+        cv2.polylines(
+            vis_image, [points], isClosed=True, color=(255, 0, 0), thickness=2
+        )
+        if vis_generated_image is not None:
             cv2.polylines(
-                vis_image, [points], isClosed=True, color=(255, 0, 0), thickness=2
+                vis_generated_image,
+                [points],
+                isClosed=True,
+                color=(255, 0, 0),
+                thickness=2,
             )
-            if vis_generated_image is not None:
-                cv2.polylines(
-                    vis_generated_image,
-                    [points],
-                    isClosed=True,
-                    color=(255, 0, 0),
-                    thickness=2,
-                )
-        elif gt_poly.geom_type == "MultiPolygon":
-            for poly in gt_poly.geoms:  # type: ignore
-                x, y = poly.exterior.xy
-                points = np.array(list(zip(x, y)), dtype=np.int32)
-                cv2.polylines(
-                    vis_image,
-                    [points],
-                    isClosed=True,
-                    color=(255, 0, 0),
-                    thickness=2,
-                )
-                if vis_generated_image is not None:
-                    cv2.polylines(
-                        vis_generated_image,
-                        [points],
-                        isClosed=True,
-                        color=(255, 0, 0),
-                        thickness=2,
-                    )
 
     for result in results:
         # Draw oriented bbox (green)
@@ -242,24 +232,12 @@ def visualize_result(
         legend_thickness,
     )
 
-    # Initial Box - Yellow (0, 255, 255)
-    cv2.rectangle(header, (160, 60), (180, 80), (0, 255, 255), -1)
-    cv2.putText(
-        header,
-        "Initial Box",
-        (190, 75),
-        font,
-        legend_font_scale,
-        (255, 255, 255),
-        legend_thickness,
-    )
-
     # Prediction - Green (0, 255, 0)
-    cv2.rectangle(header, (290, 60), (310, 80), (0, 255, 0), -1)
+    cv2.rectangle(header, (160, 60), (180, 80), (0, 255, 0), -1)
     cv2.putText(
         header,
         "Prediction",
-        (320, 75),
+        (190, 75),
         font,
         legend_font_scale,
         (255, 255, 255),
@@ -278,25 +256,26 @@ def visualize_result(
 def process_result(
     image: Image.Image,
     detection_results: List[dict],
-    batch_metadata: Tuple[str, List[Polygon], str, int],
+    batch_metadata: Tuple[str, List[List[float]], str, int],
     viz_dir: Optional[str] = None,
-) -> List[Tuple[float, float]]:
-    ann_filename, gt_polys, referring_sentence, obj_idx = batch_metadata
+) -> List[float]:
+    ann_filename, gt_obj_corners, referring_sentence, obj_idx = batch_metadata
 
     if not detection_results:
         return []
 
-    results = []
-
-    for detection_result in detection_results:
-        center_x, center_y, width, height, angle = detection_result["oriented_bbox"]
-        corners = obb5_to_corners(center_x, center_y, width, height, angle)
-        pred_poly = Polygon(corners)
-
-        if pred_poly.is_valid and pred_poly.area > 0:
-            # TODO: Get the correct ground truth polygon
-            iou = polygon_iou(pred_poly, gt_polys[0])
-            results.append(iou)
+    results = list(
+        [
+            d[2]
+            for d in match_predictions_to_ground_truth(
+                [
+                    obb5_to_corners(*detection_result["obj_corners"]).flatten().tolist()
+                    for detection_result in detection_results
+                ],
+                gt_obj_corners,
+            )
+        ]
+    )
 
     if viz_dir:
         output_filename = f"{Path(ann_filename).stem}_{obj_idx}.png"
@@ -306,7 +285,7 @@ def process_result(
             image,
             detection_results,
             referring_sentence,
-            gt_polys,
+            gt_obj_corners,
             output_path,
             generated_image=detection_results[0].get("generated_image", None),
         )
@@ -317,7 +296,7 @@ def process_result(
 def flush_batch(
     batch_images: List[Image.Image],
     batch_prompts: List[str],
-    batch_metadata: List[Tuple[str, List[Polygon], str, int]],
+    batch_metadata: List[Tuple[str, List[List[float]], str, int]],
     pipeline: Model,
     results: Dict[str, List[Tuple[float, float]]],
     viz_dir: Optional[str] = None,
@@ -396,7 +375,7 @@ def process_annotation_batch(
     # Buffers for batch processing
     batch_images = []
     batch_prompts = []
-    batch_metadata = []  # (ann_filename, gt_poly, referring_sentence, obj_idx)
+    batch_metadata = []  # (ann_filename, gt_obj_corners, referring_sentence, obj_idx)
 
     # Process each annotation file
     for ann_file_path in ann_file_paths:
@@ -423,7 +402,7 @@ def process_annotation_batch(
             continue
 
         try:
-            # We need to open image to get size for GT polygon validation
+            # We need to open image to get size for GT object corners denormalization
             # And we pass the PIL image to the batch to avoid re-opening
             image = Image.open(image_path).convert("RGB")
             image_width, image_height = image.size
@@ -438,23 +417,20 @@ def process_annotation_batch(
             if not referring_sentence:
                 continue
 
-            obj_corner = obj.get("obj_corner")
-            if obj_corner is None or len(obj_corner) != 8:
+            gt_obj_corners = obj.get("obj_corner", None)
+            if gt_obj_corners is None or len(gt_obj_corners) != 8:
                 continue
 
-            try:
-                gt_poly = obj_corner_to_polygon(obj_corner, image_width, image_height)
-                if not gt_poly.is_valid or gt_poly.area <= 0:
-                    continue
-            except Exception:
-                continue
+            gt_obj_corners = denormalize_obj_corners(
+                gt_obj_corners, image_width, image_height
+            )
 
             # Add to batch
             batch_images.append(image)  # Use loaded PIL image
             batch_prompts.append(referring_sentence)
-            # TODO: Add support for multiple ground truth polygons
+            # TODO: Add support for multiple ground truth object corners
             batch_metadata.append(
-                (ann_file.name, [gt_poly], referring_sentence, obj_idx)
+                (ann_file.name, [gt_obj_corners], referring_sentence, obj_idx)
             )
             file_processed = True
 
@@ -527,7 +503,7 @@ def process_annotation_objects_batch(
     # Buffers for batch processing
     batch_images = []
     batch_prompts = []
-    batch_metadata = []  # (ann_identifier, gt_poly, referring_sentence, obj_idx)
+    batch_metadata = []  # (ann_identifier, gt_obj_corners, referring_sentence, obj_idx)
 
     # Process each annotation object
     for ann_idx, ann_data in enumerate(ann_objects):
@@ -557,7 +533,7 @@ def process_annotation_objects_batch(
                 continue
 
         try:
-            # We need to open image to get size for GT polygon validation
+            # We need to open image to get size for GT object corners validation
             # And we pass the PIL image to the batch to avoid re-opening
             image = Image.open(image_path).convert("RGB")
             image_width, image_height = image.size
@@ -572,23 +548,19 @@ def process_annotation_objects_batch(
             if not referring_sentence:
                 continue
 
-            obj_corner = obj.get("obj_corner")
-            if obj_corner is None or len(obj_corner) != 8:
+            gt_obj_corners = obj.get("obj_corner", None)
+            if gt_obj_corners is None or len(gt_obj_corners) != 8:
                 continue
 
-            try:
-                gt_poly = obj_corner_to_polygon(obj_corner, image_width, image_height)
-                if not gt_poly.is_valid or gt_poly.area <= 0:
-                    continue
-            except Exception:
-                continue
-
+            gt_obj_corners = denormalize_obj_corners(
+                gt_obj_corners, image_width, image_height
+            )
             # Add to batch
             batch_images.append(image)  # Use loaded PIL image
             batch_prompts.append(referring_sentence)
-            # TODO: Add support for multiple ground truth polygons
+            # TODO: Add support for multiple ground truth object corners
             batch_metadata.append(
-                (ann_identifier, [gt_poly], referring_sentence, obj_idx)
+                (ann_identifier, gt_obj_corners, referring_sentence, obj_idx)
             )
             annotation_processed = True
 
