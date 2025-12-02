@@ -83,3 +83,24 @@ User Input: {question}
 
 Text Answer:
 """
+
+EXTRACT_OBJECT_CLASS_PROMPT = """
+# Object Class Extractor
+You are a professional object class extractor. Your task is to extract the class of the object from the user-provided question and the image.
+
+Please strictly follow the object class extraction rules below:
+
+## General Principles
+- The class should be a word that is consistent with the image.
+- The class should be a word that is consistent with the question.
+
+## Output Format Example
+- Do not output any other text than the object class. Just return the object class.
+- For example,
+    - if the question is "Locate the red colored car in the top left corner of the image", the object class should be "car".
+    - if the question is "Locate the plane at the bottom of the image", the object class should be "airplane".
+
+User Input: {question}
+
+Object Class:
+"""

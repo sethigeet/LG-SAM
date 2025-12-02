@@ -18,6 +18,7 @@ class Qwen3VL8B:
         self,
         device: Optional[Union[torch.device, str]] = None,
         model_id: str = "Qwen/Qwen3-VL-8B-Instruct",
+        load_finetuned: bool = False,
     ):
         """
         Initialize Qwen3-VL-8B.
@@ -36,6 +37,7 @@ class Qwen3VL8B:
             )
         )
         self.model_id = model_id
+        self.load_finetuned = load_finetuned
         self._loaded = False
 
     def load(self):
@@ -65,9 +67,12 @@ class Qwen3VL8B:
         )
         self.processor.tokenizer.padding_side = "left"
 
-        self.model = PeftModel.from_pretrained(
-            self.base_model, FINE_TUNED_CHECKPOINT_DIR
-        )
+        if self.load_finetuned:
+            self.model = PeftModel.from_pretrained(
+                self.base_model, FINE_TUNED_CHECKPOINT_DIR
+            )
+        else:
+            self.model = self.base_model
 
         self._loaded = True
         print(f"{self.model_id} loaded on {self.device}")

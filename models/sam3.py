@@ -6,6 +6,7 @@ from typing import Dict, List, Literal, Optional, Tuple, Union, overload
 import numpy as np
 import torch
 from PIL import Image
+
 from sam3.model.sam3_image_processor import Sam3Processor
 from sam3.model_builder import build_sam3_image_model
 
@@ -59,7 +60,8 @@ class SAM3Segmenter:
         if "language_features" not in state["backbone_out"]:
             # Looks like we don't have a text prompt yet. This is allowed, but we need to set the text prompt to "visual" for the model to rely only on the geometric prompt
             dummy_text_outputs = self.model.backbone.forward_text(
-                ["visual"], device=self.device
+                ["visual"],
+                device=self.device,  # type: ignore
             )
             state["backbone_out"].update(dummy_text_outputs)
 

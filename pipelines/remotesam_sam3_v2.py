@@ -6,9 +6,11 @@ from PIL import Image
 from shapely.geometry import Point, Polygon
 from sklearn.cluster import DBSCAN
 
+from models.qwen3_vl_8b import Qwen3VL8B
 from models.remotesam import RemoteSAM
 from models.sam3 import SAM3Segmenter
 from pipelines.base import BasePipeline
+from prompts import EXTRACT_OBJECT_CLASS_PROMPT
 from utils.bbox import M2B, corners_to_obb5
 from utils.image import load_image
 
@@ -28,8 +30,17 @@ class RemoteSAMSAM3V2Pipeline(BasePipeline):
 
     def _initialize_models(self):
         """Initialize RemoteSAM detector and SAM 3 segmenter."""
+        self.qwen = Qwen3VL8B(device=self.device)
         self.detector = RemoteSAM(device=self.device)
         self.sam3 = SAM3Segmenter(device=self.device)
+
+    def load_models(self):
+        """Load all models."""
+        if not self._models_loaded:
+            self.qwen.load()
+            self.detector.load()
+            self.sam3.load()
+            self._models_loaded = True
 
     def process_batch(
         self,
@@ -63,22 +74,28 @@ class RemoteSAMSAM3V2Pipeline(BasePipeline):
         # Load images as PIL Images
         pil_images = [load_image(img) for img in images]
 
+        object_classes = self.qwen.generate(
+            pil_images,
+            [
+                EXTRACT_OBJECT_CLASS_PROMPT.format(question=text_prompt)
+                for text_prompt in text_prompts
+            ],
+        )
+
         results = []
-        masks, probs = self.detector.remote_sam.referring_seg_batch(
+        rs_masks, rs_probs = self.detector.remote_sam.referring_seg_batch(
             pil_images, text_prompts, return_prob=True
         )
 
         for idx in range(len(pil_images)):
             image_results = []
-            prob = probs[idx]
-            text_prompt = text_prompts[idx]
+            rs_prob = rs_probs[idx]
 
             points = []
-            i = 0
+            pixel_threshold = 0.99
             while len(points) < pixel_count_threshold:
-                pixel_threshold = 0.99 * 0.9**i
-                points = np.argwhere(prob >= pixel_threshold)
-                i += 1
+                points = np.argwhere(rs_prob >= pixel_threshold)
+                pixel_threshold *= 0.9
 
             clusterer = DBSCAN(eps=dbscan_eps, min_samples=dbscan_min_samples).fit(
                 points
@@ -93,17 +110,17 @@ class RemoteSAMSAM3V2Pipeline(BasePipeline):
 
             for cluster_idx in range(len(clusters_by_label)):
                 cluster_points = clusters_by_label[cluster_idx]
-                masks, probs = self.sam3.segment_with_points(
+                sam3_masks, sam3_probs = self.sam3.segment_with_points(
                     image=pil_images[idx],
                     points=np.array(cluster_points),
-                    text_prompt=text_prompt,
+                    text_prompt=object_classes[idx],
                 )
-                if len(masks) == 0:
+                if len(sam3_masks) == 0:
                     print(f"No masks found for cluster {cluster_idx} in image {idx}")
                     continue
 
-                mask = np.max(masks, axis=0).astype(np.uint8)
-                prob = np.max(probs, axis=0)
+                mask = np.max(sam3_masks, axis=0).astype(np.uint8)
+                prob = np.max(sam3_probs, axis=0)
                 bboxes = M2B(mask, prob, box_type="obb")
 
                 if len(bboxes) == 0:

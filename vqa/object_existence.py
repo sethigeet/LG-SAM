@@ -11,7 +11,7 @@ if len(sys.argv) != 4:
     print("Usage: python temp.py <annotations_file> <output_file> <images_dir>")
     sys.exit(1)
 
-qwen3vl = Qwen3VL8B()
+qwen3vl = Qwen3VL8B(load_finetuned=True)
 qwen3vl.load()
 
 

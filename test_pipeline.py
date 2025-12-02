@@ -16,12 +16,13 @@ from PIL import Image
 from shapely.geometry import Polygon
 from tqdm import tqdm
 
-from pipelines.remotesam import RemoteSAMPipeline
+from pipelines.remotesam_sam3_v2 import RemoteSAMSAM3V2Pipeline
 from utils.bbox import denormalize_obj_corners, obb5_to_corners
 
-Model = RemoteSAMPipeline
+Model = RemoteSAMSAM3V2Pipeline
 
 # Custom types
+#                                  IoU, gt_count, pred_count, score
 TResult = NewType("TResult", Tuple[float, int, int, float])
 TBatchMetadata = NewType("TBatchMetadata", Tuple[str, List[List[float]], str, int])
 
@@ -718,7 +719,7 @@ def test_pipeline_on_vrsbench(
         if len(image_results) > 0:
             print(
                 f"{ann_filename}: {len(image_results)} objects matched, "
-                f"mean IoU: {mean_iou:.4f}, score: {score:.4f} (pred: {results_arr[0, 1]}, gt: {results_arr[0, 2]})"
+                f"mean IoU: {mean_iou:.4f}, score: {score:.4f} (pred: {results_arr[0, 2]}, gt: {results_arr[0, 1]})"
             )
         else:
             print(
@@ -736,7 +737,9 @@ def test_pipeline_on_vrsbench(
     count_difference = all_results_arr[:, 1] - all_results_arr[:, 2]
 
     print(f"\nOverall: {len(all_results)} matched detections")
-    print(f"Average count difference (pred - gt): {np.mean(count_difference):.2f}")
+    print(
+        f"Average count difference (pred - gt): {np.mean(count_difference):.2f} ({np.mean(all_results_arr[:, 2]):.2f} - {np.mean(all_results_arr[:, 1]):.2f})"
+    )
     print(f"Variance of count difference (pred - gt): {np.var(count_difference):.2f}")
 
     return mean_final_iou.item(), mean_final_score.item()
