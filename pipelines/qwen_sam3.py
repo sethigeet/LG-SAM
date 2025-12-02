@@ -149,7 +149,7 @@ class QwenSAM3Pipeline(BasePipeline):
                 continue
 
             # Segment original image using detected bboxes
-            masks, probs, scores = self.sam3.segment(
+            masks, probs, scores = self.sam3.segment_with_boxes(
                 pil_image, bboxes, prompt, return_scores=True
             )
 

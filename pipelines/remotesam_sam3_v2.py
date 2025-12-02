@@ -92,11 +92,9 @@ class RemoteSAMSAM3V2Pipeline(BasePipeline):
 
             for cluster_idx in range(len(clusters_by_label)):
                 cluster_points = clusters_by_label[cluster_idx]
-                # TODO: get bboxes from cluster points
-                bboxes = []
-                masks, probs = self.sam3.segment(
+                masks, probs = self.sam3.segment_with_points(
                     image=pil_images[idx],
-                    bboxes=bboxes,
+                    points=cluster_points,
                     text_prompt=text_prompt,
                 )
                 mask = np.max(masks, axis=0)
@@ -124,7 +122,6 @@ class RemoteSAMSAM3V2Pipeline(BasePipeline):
 
                 image_results.append(
                     {
-                        "initial_bbox": None,
                         "mask": mask,
                         "oriented_bbox": bboxes[best_bbox_idx],
                         "score": best_bbox_score,

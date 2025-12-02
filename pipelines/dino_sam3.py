@@ -73,7 +73,6 @@ class DINOSAM3Pipeline(BasePipeline):
 
         Returns:
             List of dictionaries, each containing:
-            - 'initial_bbox': [x1, y1, x2, y2] from Grounded DINO
             - 'mask': Binary segmentation mask as numpy array
             - 'oriented_bbox': (center_x, center_y, width, height, angle_degrees)
             - 'score': Confidence score from Grounded DINO

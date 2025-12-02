@@ -199,7 +199,6 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
 
             if len(masks) == 0:
                 res = {
-                    "initial_bbox": [roi_x1, roi_y1, roi_x2, roi_y2],
                     "oriented_bbox": [
                         (roi_x1 + roi_x2) / 2,
                         (roi_y1 + roi_y2) / 2,
@@ -240,9 +239,8 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
 
                 bbox5 = corners_to_obb5(shifted_points)
 
-                # Create result dict (initial_bbox is the original ROI, not padded)
+                # Create result dict
                 res = {
-                    "initial_bbox": [roi_x1, roi_y1, roi_x2, roi_y2],
                     "oriented_bbox": bbox5,
                     "score": conf,
                     "mask": None,
@@ -277,7 +275,6 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
         if not image_results:
             image_results.append(
                 {
-                    "initial_bbox": [0, 0, w, h],
                     "oriented_bbox": [w // 2, h // 2, h, w, -90.0],
                     "score": 1.0,
                     "mask": None,

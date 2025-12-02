@@ -71,7 +71,7 @@ class RemoteSAMSAM3Pipeline(BasePipeline):
             prompt = text_prompts[idx]
             image_results = []
             for bbox, score1 in zip(bboxes, scores):
-                masks, probs, scores = self.sam3.segment(
+                masks, probs, scores = self.sam3.segment_with_boxes(
                     img, [bbox], prompt, return_scores=True
                 )
                 i = np.argmax(scores)
@@ -92,7 +92,6 @@ class RemoteSAMSAM3Pipeline(BasePipeline):
 
                 image_results.append(
                     {
-                        "initial_bbox": bbox,
                         "mask": mask,
                         "oriented_bbox": oriented_bbox,
                         "score": score1 * score2,

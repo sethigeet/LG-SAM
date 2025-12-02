@@ -75,7 +75,6 @@ class RemoteSAMBSegmenter(BasePipeline):
                 print(bbox, score)
                 image_results.append(
                     {
-                        "initial_bbox": None,
                         "oriented_bbox": bbox,
                         "mask": None,
                         "score": score,

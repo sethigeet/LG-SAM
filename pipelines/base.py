@@ -123,7 +123,6 @@ class BasePipeline(ABC):
 
         Returns:
             List of dictionaries, each containing:
-            - 'initial_bbox': [x1, y1, x2, y2] from detector
             - 'mask': Binary segmentation mask as numpy array
             - 'oriented_bbox': (center_x, center_y, width, height, angle_degrees)
             - 'score': Confidence score
@@ -133,7 +132,6 @@ class BasePipeline(ABC):
             zip(bboxes, masks, scores, oriented_bboxes)
         ):
             result = {
-                "initial_bbox": bbox,
                 "mask": mask,
                 "oriented_bbox": oriented_bbox,
                 "score": score,
@@ -157,7 +155,6 @@ class BasePipeline(ABC):
 
         Returns:
             List of dictionaries, each containing:
-            - 'initial_bbox': [x1, y1, x2, y2] from detector
             - 'mask': Binary segmentation mask as numpy array
             - 'oriented_bbox': (center_x, center_y, width, height, angle_degrees)
             - 'score': Confidence score

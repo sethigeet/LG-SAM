@@ -18,7 +18,6 @@ print(f"\nFound {len(results)} objects:")
 for i, result in enumerate(results):
     print(f"\nObject {i + 1}:")
     print(f"  Score: {result['score']:.3f}")
-    print(f"  Initial bbox: {result['initial_bbox']}")
     center_x, center_y, width, height, angle = result["oriented_bbox"]
     print(
         f"  Oriented bbox: center=({center_x:.1f}, {center_y:.1f}), "
@@ -50,9 +49,6 @@ for i, result in enumerate(results):
     # Blend the original image and the colored mask
     # alpha (image transparency), beta (mask transparency), gamma (constant added to result)
     overlay = cv2.addWeighted(image, 0.7, colored_mask, 0.3, 0)
-
-    x1, y1, x2, y2 = result["initial_bbox"]
-    cv2.rectangle(overlay, (int(x1), int(y1)), (int(x2), int(y2)), (0, 0, 255), 2)
 
     center_x, center_y, width, height, angle = result["oriented_bbox"]
     rotated_rect = ((center_x, center_y), (width, height), angle)
