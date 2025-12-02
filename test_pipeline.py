@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 import torch
 from PIL import Image
-from shapely.geometry import Polygon, box
+from shapely.geometry import Polygon
 from tqdm import tqdm
 
 from pipelines.remotesam_sam3 import RemoteSAMSAM3Pipeline
@@ -100,9 +100,9 @@ def match_predictions_to_ground_truth(
 
 def visualize_result(
     image: Image.Image,
-    result: dict,
+    results: list[dict],
     referring_sentence: str,
-    gt_poly: Polygon,
+    gt_polys: List[Polygon],
     output_path: str,
     generated_image: Optional[Image.Image] = None,
 ) -> None:
@@ -111,9 +111,9 @@ def visualize_result(
 
     Args:
         image: Original image
-        result: Detection result dictionary
+        results: List of detection result dictionaries
         referring_sentence: The text prompt used for detection
-        gt_poly: Ground truth polygon
+        gt_polys: List of ground truth polygons
         output_path: Path to save the visualization
         generated_image: Generated image (optional)
     """
@@ -129,30 +129,12 @@ def visualize_result(
         vis_generated_image = cv2.cvtColor(np.array(generated_image), cv2.COLOR_RGB2BGR)
 
     # Draw ground truth polygon (blue)
-    if gt_poly.geom_type == "Polygon":
-        x, y = gt_poly.exterior.xy
-        points = np.array(list(zip(x, y)), dtype=np.int32)
-        cv2.polylines(
-            vis_image, [points], isClosed=True, color=(255, 0, 0), thickness=2
-        )
-        if vis_generated_image is not None:
-            cv2.polylines(
-                vis_generated_image,
-                [points],
-                isClosed=True,
-                color=(255, 0, 0),
-                thickness=2,
-            )
-    elif gt_poly.geom_type == "MultiPolygon":
-        for poly in gt_poly.geoms:  # type: ignore
-            x, y = poly.exterior.xy
+    for gt_poly in gt_polys:
+        if gt_poly.geom_type == "Polygon":
+            x, y = gt_poly.exterior.xy
             points = np.array(list(zip(x, y)), dtype=np.int32)
             cv2.polylines(
-                vis_image,
-                [points],
-                isClosed=True,
-                color=(255, 0, 0),
-                thickness=2,
+                vis_image, [points], isClosed=True, color=(255, 0, 0), thickness=2
             )
             if vis_generated_image is not None:
                 cv2.polylines(
@@ -162,41 +144,50 @@ def visualize_result(
                     color=(255, 0, 0),
                     thickness=2,
                 )
+        elif gt_poly.geom_type == "MultiPolygon":
+            for poly in gt_poly.geoms:  # type: ignore
+                x, y = poly.exterior.xy
+                points = np.array(list(zip(x, y)), dtype=np.int32)
+                cv2.polylines(
+                    vis_image,
+                    [points],
+                    isClosed=True,
+                    color=(255, 0, 0),
+                    thickness=2,
+                )
+                if vis_generated_image is not None:
+                    cv2.polylines(
+                        vis_generated_image,
+                        [points],
+                        isClosed=True,
+                        color=(255, 0, 0),
+                        thickness=2,
+                    )
 
-    # Draw initial bbox (yellow)
-    if result.get("initial_bbox", None) is not None:
-        x1, y1, x2, y2 = result["initial_bbox"]
-        cv2.rectangle(
-            vis_image, (int(x1), int(y1)), (int(x2), int(y2)), (0, 255, 255), 2
+    for result in results:
+        # Draw oriented bbox (green)
+        center_x, center_y, width, height, angle = result["oriented_bbox"]
+        rotated_rect = (
+            (int(center_x), int(center_y)),
+            (int(width), int(height)),
+            angle,
         )
+        box_points = cv2.boxPoints(rotated_rect)
+        box_points = np.int32(box_points)
+        cv2.drawContours(vis_image, [box_points], 0, (0, 255, 0), 2)  # type: ignore
         if vis_generated_image is not None:
-            cv2.rectangle(
-                vis_generated_image,
-                (int(x1), int(y1)),
-                (int(x2), int(y2)),
-                (0, 255, 255),
-                2,
-            )
+            cv2.drawContours(vis_generated_image, [box_points], 0, (0, 255, 0), 2)  # type: ignore
 
-    # Draw oriented bbox (green)
-    center_x, center_y, width, height, angle = result["oriented_bbox"]
-    rotated_rect = ((int(center_x), int(center_y)), (int(width), int(height)), angle)
-    box_points = cv2.boxPoints(rotated_rect)
-    box_points = np.int32(box_points)
-    cv2.drawContours(vis_image, [box_points], 0, (0, 255, 0), 2)  # type: ignore
-    if vis_generated_image is not None:
-        cv2.drawContours(vis_generated_image, [box_points], 0, (0, 255, 0), 2)  # type: ignore
-
-    # Overlay mask
-    mask = result.get("mask", None)
-    if mask is not None:
-        colored_mask = np.zeros_like(vis_image, dtype=np.uint8)
-        colored_mask[mask == 1] = [0, 255, 0]
-        vis_image = cv2.addWeighted(vis_image, 0.7, colored_mask, 0.3, 0)
-        if vis_generated_image is not None:
-            vis_generated_image = cv2.addWeighted(
-                vis_generated_image, 0.7, colored_mask, 0.3, 0
-            )
+        # Overlay mask
+        mask = result.get("mask", None)
+        if mask is not None:
+            colored_mask = np.zeros_like(vis_image, dtype=np.uint8)
+            colored_mask[mask == 1] = [0, 255, 0]
+            vis_image = cv2.addWeighted(vis_image, 0.7, colored_mask, 0.3, 0)
+            if vis_generated_image is not None:
+                vis_generated_image = cv2.addWeighted(
+                    vis_generated_image, 0.7, colored_mask, 0.3, 0
+                )
 
     # Add header with text and legend
     header_height = 100
@@ -287,23 +278,25 @@ def visualize_result(
 def process_result(
     image: Image.Image,
     detection_results: List[dict],
-    batch_metadata: Tuple[str, Polygon, str, int],
+    batch_metadata: Tuple[str, List[Polygon], str, int],
     viz_dir: Optional[str] = None,
 ) -> List[Tuple[float, float]]:
-    ann_filename, gt_poly, referring_sentence, obj_idx = batch_metadata
+    ann_filename, gt_polys, referring_sentence, obj_idx = batch_metadata
 
     if not detection_results:
         return []
 
     results = []
 
-    # TODO: Replace this with support for multiple predictions
-    best_result = max(detection_results, key=lambda x: x["score"])
-    best_oriented_bbox = best_result["oriented_bbox"]
+    for detection_result in detection_results:
+        center_x, center_y, width, height, angle = detection_result["oriented_bbox"]
+        corners = obb5_to_corners(center_x, center_y, width, height, angle)
+        pred_poly = Polygon(corners)
 
-    # Convert predictions to polygons
-    center_x, center_y, width, height, angle = best_oriented_bbox
-    corners = obb5_to_corners(center_x, center_y, width, height, angle)
+        if pred_poly.is_valid and pred_poly.area > 0:
+            # TODO: Get the correct ground truth polygon
+            iou = polygon_iou(pred_poly, gt_polys[0])
+            results.append(iou)
 
     if viz_dir:
         output_filename = f"{Path(ann_filename).stem}_{obj_idx}.png"
@@ -311,26 +304,12 @@ def process_result(
 
         visualize_result(
             image,
-            best_result,
+            detection_results,
             referring_sentence,
-            gt_poly,
+            gt_polys,
             output_path,
-            generated_image=best_result.get("generated_image", None),
+            generated_image=detection_results[0].get("generated_image", None),
         )
-
-    pred_poly = Polygon(corners)
-
-    # Calculate initial box IoU
-    initial_iou = 0.0
-    if "initial_bbox" in best_result:
-        x1, y1, x2, y2 = best_result["initial_bbox"]
-        initial_poly = box(x1, y1, x2, y2)
-        if initial_poly.is_valid and initial_poly.area > 0:
-            initial_iou = polygon_iou(initial_poly, gt_poly)
-
-    if pred_poly.is_valid and pred_poly.area > 0:
-        iou = polygon_iou(pred_poly, gt_poly)
-        results.append((iou, initial_iou))
 
     return results
 
@@ -338,7 +317,7 @@ def process_result(
 def flush_batch(
     batch_images: List[Image.Image],
     batch_prompts: List[str],
-    batch_metadata: List[Tuple[str, Polygon, str, int]],
+    batch_metadata: List[Tuple[str, List[Polygon], str, int]],
     pipeline: Model,
     results: Dict[str, List[Tuple[float, float]]],
     viz_dir: Optional[str] = None,
@@ -475,7 +454,10 @@ def process_annotation_batch(
             # Add to batch
             batch_images.append(image)  # Use loaded PIL image
             batch_prompts.append(referring_sentence)
-            batch_metadata.append((ann_file.name, gt_poly, referring_sentence, obj_idx))
+            # TODO: Add support for multiple ground truth polygons
+            batch_metadata.append(
+                (ann_file.name, [gt_poly], referring_sentence, obj_idx)
+            )
             file_processed = True
 
             if len(batch_images) >= batch_size:
@@ -606,8 +588,9 @@ def process_annotation_objects_batch(
             # Add to batch
             batch_images.append(image)  # Use loaded PIL image
             batch_prompts.append(referring_sentence)
+            # TODO: Add support for multiple ground truth polygons
             batch_metadata.append(
-                (ann_identifier, gt_poly, referring_sentence, obj_idx)
+                (ann_identifier, [gt_poly], referring_sentence, obj_idx)
             )
             annotation_processed = True
 
@@ -909,12 +892,11 @@ def test_pipeline_on_vrsbench(
 
         # Unpack results
         results_arr = np.array(image_results)
-        mean_final = np.mean(results_arr[:, 0])
-        mean_initial = np.mean(results_arr[:, 1])
+        mean_final = np.mean(results_arr)
 
         print(
             f"{ann_filename}: {len(image_results)} objects matched, "
-            f"mean IoU: {mean_final:.4f}, mean Initial IoU: {mean_initial:.4f}"
+            f"mean IoU: {mean_final:.4f}"
         )
 
     if len(all_ious) == 0:
@@ -922,11 +904,9 @@ def test_pipeline_on_vrsbench(
         return 0.0
 
     all_results_arr = np.array(all_ious)
-    mean_final_iou = np.mean(all_results_arr[:, 0])
-    mean_initial_iou = np.mean(all_results_arr[:, 1])
+    mean_final_iou = np.mean(all_results_arr)
 
     print(f"\nOverall: {len(all_ious)} matched detections")
-    print(f"Mean Initial IoU: {mean_initial_iou:.4f}")
     print(f"Mean Final IoU: {mean_final_iou:.4f}")
 
     return mean_final_iou.item()

@@ -1,7 +1,7 @@
 """SAM 3 segmenter using sam3 package."""
 
 from copy import deepcopy
-from typing import List, Literal, Optional, Tuple, Union, overload
+from typing import Dict, List, Literal, Optional, Tuple, Union, overload
 
 import numpy as np
 import torch
@@ -42,8 +42,74 @@ class SAM3Segmenter:
         self._loaded = True
         print(f"SAM 3 model loaded on {self.device}")
 
+    @torch.inference_mode()
+    def _add_points_prompt(self, points: List, labels: List, state: Dict):
+        """Adds point prompts and runs the inference.
+        The image needs to be set, but not necessarily the text prompt.
+        Points are assumed to be in (x, y) pixel coordinates.
+        Labels are True/1 for positive points, False/0 for negative points.
+        """
+        if "backbone_out" not in state:
+            raise ValueError("You must call set_image before adding point prompts")
+
+        if "language_features" not in state["backbone_out"]:
+            # Looks like we don't have a text prompt yet. This is allowed, but we need to set the text prompt to "visual" for the model to rely only on the geometric prompt
+            dummy_text_outputs = self.model.backbone.forward_text(
+                ["visual"], device=self.device
+            )
+            state["backbone_out"].update(dummy_text_outputs)
+
+        if "geometric_prompt" not in state:
+            state["geometric_prompt"] = self.model._get_dummy_prompt()
+
+        # Normalize points to [0, 1] range
+        img_h = state["original_height"]
+        img_w = state["original_width"]
+
+        # Convert points list to tensor and normalize
+        points_tensor = torch.tensor(points, device=self.device, dtype=torch.float32)
+        points_tensor[:, 0] = points_tensor[:, 0] / img_w  # normalize x
+        points_tensor[:, 1] = points_tensor[:, 1] / img_h  # normalize y
+
+        # Add sequence and batch dimensions: [num_points, batch_size=1, 2]
+        points_tensor = points_tensor.unsqueeze(1)
+
+        # Convert labels to tensor with correct shape: [num_points, batch_size=1]
+        labels_tensor = torch.tensor(labels, device=self.device, dtype=torch.long).view(
+            -1, 1
+        )
+
+        state["geometric_prompt"].append_points(points_tensor, labels_tensor)
+
+        return self.processor._forward_grounding(state)
+
     @overload
-    def segment(
+    def _process_outputs(
+        self, output: Dict[str, torch.Tensor], return_scores: Literal[False] = False
+    ) -> Tuple[np.ndarray, np.ndarray]: ...
+    @overload
+    def _process_outputs(
+        self, output: Dict[str, torch.Tensor], return_scores: Literal[True]
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]: ...
+
+    def _process_outputs(
+        self, output: Dict[str, torch.Tensor], return_scores: bool = False
+    ) -> Union[
+        Tuple[np.ndarray, np.ndarray], Tuple[np.ndarray, np.ndarray, np.ndarray]
+    ]:
+        masks = []
+        probs = []
+        scores = []
+        for i in range(len(output["masks"])):
+            masks.append(output["masks"][i].squeeze(0).cpu().numpy())
+            probs.append(output["masks_logits"][i].squeeze(0).cpu().numpy())
+            scores.append(output["scores"][i].squeeze(0).cpu().numpy())
+        if return_scores:
+            return np.array(masks), np.array(probs), np.array(scores)
+        return np.array(masks), np.array(probs)
+
+    @overload
+    def segment_with_boxes(
         self,
         image: Union[Image.Image, np.ndarray],
         bboxes: List[List[float]],
@@ -51,7 +117,7 @@ class SAM3Segmenter:
         return_scores: Literal[False] = False,
     ) -> Tuple[np.ndarray, np.ndarray]: ...
     @overload
-    def segment(
+    def segment_with_boxes(
         self,
         image: Union[Image.Image, np.ndarray],
         bboxes: List[List[float]],
@@ -59,7 +125,7 @@ class SAM3Segmenter:
         return_scores: Literal[True],
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]: ...
 
-    def segment(
+    def segment_with_boxes(
         self,
         image: Union[Image.Image, np.ndarray],
         bboxes: List[List[float]],
@@ -127,8 +193,8 @@ class SAM3Segmenter:
                 probs.append(output["masks_logits"][i].squeeze(0).cpu().numpy())
                 scores.append(output["scores"][i].squeeze(0).cpu().numpy())
 
-            if return_scores:
-                return np.array(masks), np.array(probs), np.array(scores)
+        if return_scores:
+            return np.array(masks), np.array(probs), np.array(scores)
 
         return np.array(masks), np.array(probs)
 
@@ -176,23 +242,67 @@ class SAM3Segmenter:
         elif not isinstance(image, Image.Image):
             image = Image.open(image).convert("RGB")
 
-        # Set image in processor
         inference_state = self.processor.set_image(image)
-        output = self.processor.set_text_prompt(
+        inference_state = self.processor.set_text_prompt(
             state=inference_state, prompt=text_prompt
         )
 
-        masks = []
-        probs = []
-        scores = []
+        return self._process_outputs(inference_state, return_scores=return_scores)
 
-        # Extract masks from output
-        for i in range(len(output["masks"])):
-            masks.append(output["masks"][i].squeeze(0).cpu().numpy())
-            probs.append(output["masks_logits"][i].squeeze(0).cpu().numpy())
-            scores.append(output["scores"][i].squeeze(0).cpu().numpy())
+    @overload
+    def segment_with_points(
+        self,
+        image: Union[Image.Image, np.ndarray],
+        points: List[Tuple[float, float]],
+        text_prompt: str,
+        return_scores: Literal[False] = False,
+    ) -> Tuple[np.ndarray, np.ndarray]: ...
+    @overload
+    def segment_with_points(
+        self,
+        image: Union[Image.Image, np.ndarray],
+        points: List[Tuple[float, float]],
+        text_prompt: str,
+        return_scores: Literal[True],
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]: ...
 
-        if return_scores:
-            return np.array(masks), np.array(probs), np.array(scores)
+    def segment_with_points(
+        self,
+        image: Union[Image.Image, np.ndarray],
+        points: List[Tuple[float, float]],
+        text_prompt: str,
+        return_scores: bool = False,
+    ) -> Union[
+        Tuple[np.ndarray, np.ndarray], Tuple[np.ndarray, np.ndarray, np.ndarray]
+    ]:
+        """
+        Generate segmentation masks from points.
 
-        return np.array(masks), np.array(probs)
+        Args:
+            image: PIL Image or numpy array
+            points: List of points, each as (x, y) in pixel coordinates
+            return_scores: When True, also return per-pixel scores
+
+        Returns:
+            Tuple of (masks, probs). When return_scores is True, returns
+            a tuple of (masks, probs, scores).
+        """
+        if not self._loaded:
+            self.load()
+
+        # Convert numpy array to PIL Image if needed
+        if isinstance(image, np.ndarray):
+            image = Image.fromarray(image).convert("RGB")
+        elif not isinstance(image, Image.Image):
+            image = Image.open(image).convert("RGB")
+
+        inference_state = self.processor.set_image(image)
+        inference_state = self.processor.set_text_prompt(
+            state=inference_state, prompt=text_prompt
+        )
+        inference_state = self._add_points_prompt(
+            points=points, labels=[1] * len(points), state=inference_state
+        )
+
+        # Process outputs
+        return self._process_outputs(inference_state, return_scores=return_scores)

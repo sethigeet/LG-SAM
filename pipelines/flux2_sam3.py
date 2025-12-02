@@ -256,7 +256,7 @@ class Flux2SAM3Pipeline(BasePipeline):
                 continue
 
             # Segment original image using detected bboxes
-            segment_output = self.sam3.segment(
+            segment_output = self.sam3.segment_with_boxes(
                 pil_image, bboxes, prompt, return_confidence=True
             )
 
