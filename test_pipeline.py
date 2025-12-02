@@ -15,10 +15,10 @@ from PIL import Image
 from shapely.geometry import Polygon
 from tqdm import tqdm
 
-from pipelines.falcon import FalconPipeline
+from pipelines.earthmind import EarthMindPipeline
 from utils.bbox import denormalize_obj_corners, obb5_to_corners
 
-Model = FalconPipeline
+Model = EarthMindPipeline
 
 
 def obj_corners_iou(
