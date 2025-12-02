@@ -66,11 +66,13 @@ class RemoteSAMBSegmenter(BasePipeline):
             text_prompts,
             bbox_type="obb",
         )
+        print(bboxes_list, scores_list)
 
         results = []
         for idx, (bboxes, scores) in enumerate(zip(bboxes_list, scores_list)):
             image_results = []
             for bbox, score in zip(bboxes, scores):
+                print(bbox, score)
                 image_results.append(
                     {
                         "initial_bbox": None,
