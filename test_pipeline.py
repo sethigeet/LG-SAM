@@ -16,10 +16,12 @@ from PIL import Image
 from shapely.geometry import Polygon
 from tqdm import tqdm
 
-from pipelines.earthmind import EarthMindPipeline
+from pipelines.remotesam import RemoteSAMPipeline
+from pipelines.falcon import FalconPipeline
+from pipelines.majority_voting import MajorityVoting
 from utils.bbox import denormalize_obj_corners, obb5_to_corners
 
-Model = EarthMindPipeline
+Model = MajorityVoting(RemoteSAMPipeline(), FalconPipeline())
 
 # Custom types
 TResult = NewType("TResult", Tuple[float, int, int, float])
@@ -689,7 +691,7 @@ def test_pipeline_on_vrsbench(
                             )
                 except Exception as e:
                     task = future_to_task[future]
-                    print(f"Error processing batch on GPU {task[2]}: {e}")
+                    print(f"Error processing batch on GPU {task[2]}: {e}\n{traceback.format_exc()}")
 
             # Stop polling and do final update
             stop_polling.set()

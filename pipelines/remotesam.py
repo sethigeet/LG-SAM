@@ -29,6 +29,44 @@ class RemoteSAMPipeline(BasePipeline):
         - self.sam3: The SAM3Segmenter instance
         """
         self.model = RemoteSAM(device=self.device)
+        
+    def process_image(
+        self,
+        image: Union[str | Image.Image, np.ndarray],
+        text_prompt: str,
+        **kwargs,
+    ) -> List[dict]:
+        """
+        Process a batch of images and text prompts to generate segmentation masks.
+
+        Args:
+            images: List of PIL Images or numpy arrays
+            text_prompts: List of text descriptions for each image
+        Returns:
+            List of lists of dictionaries containing 'mask' and 'prob' for each image   
+        """
+        
+        if not self._models_loaded:
+            self.load_models()
+            
+        image = load_image(image)
+
+        bboxes, scores = self.model.detect(
+            image,  # type: ignore
+            text_prompt,
+            bbox_type="obb",
+        )
+
+        results = []
+        for bbox, score in zip(bboxes, scores):
+            results.append(
+                {
+                    "oriented_bbox": bbox,
+                    "mask": None,
+                    "score": score,
+                }
+            )
+        return results
 
     def process_batch(
         self,

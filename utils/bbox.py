@@ -1,6 +1,7 @@
 """Bounding box utilities for oriented bounding box calculation."""
 
-from typing import Annotated, List, Optional, Tuple
+from typing import Annotated, List, Optional, Tuple, Union
+from shapely.geometry import Polygon
 
 import cv2
 import numpy as np
@@ -348,3 +349,46 @@ def denormalize_obj_corners(
     pixel_coords[:, 1] = np.clip(pixel_coords[:, 1], 0, image_height)
 
     return pixel_coords.flatten().tolist()
+
+
+def obj_corners_iou(
+    obj_corners1: Union[List[float], np.ndarray],
+    obj_corners2: Union[List[float], np.ndarray],
+) -> float:
+    """
+    Calculate IoU between two object corners.
+
+    Args:
+        obj_corners1: First object corners [x1, y1, x2, y2, x3, y3, x4, y4]
+        obj_corners2: Second object corners [x1, y1, x2, y2, x3, y3, x4, y4]
+
+    Returns:
+        IoU value between 0 and 1
+    """
+    if isinstance(obj_corners1, list):
+        obj_corners1 = np.array(obj_corners1)
+    if isinstance(obj_corners2, list):
+        obj_corners2 = np.array(obj_corners2)
+
+    poly1 = Polygon(obj_corners1.reshape(4, 2))
+    poly2 = Polygon(obj_corners2.reshape(4, 2))
+
+    if not poly1.is_valid or not poly2.is_valid:
+        # Try to fix invalid polygons
+        poly1 = poly1.buffer(0)
+        poly2 = poly2.buffer(0)
+
+    if not poly1.is_valid or not poly2.is_valid:
+        return 0.0
+
+    try:
+        intersection = poly1.intersection(poly2)
+        union = poly1.union(poly2)
+
+        if union.area == 0:
+            return 0.0
+
+        iou = intersection.area / union.area
+        return max(0.0, min(1.0, iou))
+    except Exception:
+        return 0.0
