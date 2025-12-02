@@ -42,7 +42,12 @@ class SAM3Segmenter:
         print(f"SAM 3 model loaded on {self.device}")
 
     @torch.inference_mode()
-    def _add_points_prompt(self, points: List, labels: List, state: Dict):
+    def _add_points_prompt(
+        self,
+        points: Union[List[Tuple[float, float]], np.ndarray],
+        labels: List,
+        state: Dict,
+    ):
         """Adds point prompts and runs the inference.
         The image needs to be set, but not necessarily the text prompt.
         Points are assumed to be in (x, y) pixel coordinates.
@@ -252,7 +257,7 @@ class SAM3Segmenter:
     def segment_with_points(
         self,
         image: Union[Image.Image, np.ndarray],
-        points: List[Tuple[float, float]],
+        points: Union[List[Tuple[float, float]], np.ndarray],
         text_prompt: str,
         return_scores: Literal[False] = False,
     ) -> Tuple[np.ndarray, np.ndarray]: ...
@@ -260,7 +265,7 @@ class SAM3Segmenter:
     def segment_with_points(
         self,
         image: Union[Image.Image, np.ndarray],
-        points: List[Tuple[float, float]],
+        points: Union[List[Tuple[float, float]], np.ndarray],
         text_prompt: str,
         return_scores: Literal[True],
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]: ...
@@ -268,7 +273,7 @@ class SAM3Segmenter:
     def segment_with_points(
         self,
         image: Union[Image.Image, np.ndarray],
-        points: List[Tuple[float, float]],
+        points: Union[List[Tuple[float, float]], np.ndarray],
         text_prompt: str,
         return_scores: bool = False,
     ) -> Union[

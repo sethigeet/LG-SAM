@@ -304,8 +304,38 @@ def M2B(
                 if box1_in_box2(boxes[i], boxes[j]):
                     indice.append(i)
         boxes = [boxes[i] for i in range(len(boxes)) if i not in indice]
-
     return boxes
+
+
+def M2BSingle(
+    mask,
+    probs,
+    *,
+    box_type,
+    conf_threshold=0.01,
+) -> Optional[Annotated[List[float], 9]]:
+    """
+    Convert mask to bounding box.
+    Args:
+        :param mask: original mask from model
+        :param probs: probability map from model
+        :param box_type: 'hbb' or 'obb'
+        :param conf_threshold: confidence threshold
+        :param remove_inner: whether to remove inner boxes
+    Returns:
+        :return: boxes: list of bounding boxes
+    """
+
+    assert box_type in ["hbb", "obb"], (
+        f"box_type should be 'hbb' or 'obb', but got {box_type}"
+    )
+
+    boxes = M2B_woEPOC(mask, probs, conf_threshold, box_type)
+
+    if len(boxes) == 0:
+        return None
+
+    return max(boxes, key=lambda x: x[8])
 
 
 def denormalize_obj_corners(

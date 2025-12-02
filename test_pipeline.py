@@ -17,11 +17,9 @@ from shapely.geometry import Polygon
 from tqdm import tqdm
 
 from pipelines.remotesam import RemoteSAMPipeline
-from pipelines.falcon import FalconPipeline
-from pipelines.majority_voting import MajorityVoting
 from utils.bbox import denormalize_obj_corners, obb5_to_corners
 
-Model = MajorityVoting(RemoteSAMPipeline(), FalconPipeline())
+Model = RemoteSAMPipeline
 
 # Custom types
 TResult = NewType("TResult", Tuple[float, int, int, float])
@@ -691,7 +689,9 @@ def test_pipeline_on_vrsbench(
                             )
                 except Exception as e:
                     task = future_to_task[future]
-                    print(f"Error processing batch on GPU {task[2]}: {e}\n{traceback.format_exc()}")
+                    print(
+                        f"Error processing batch on GPU {task[2]}: {e}\n{traceback.format_exc()}"
+                    )
 
             # Stop polling and do final update
             stop_polling.set()
@@ -733,11 +733,11 @@ def test_pipeline_on_vrsbench(
     all_results_arr = np.array(all_results)
     mean_final_iou = np.mean(all_results_arr[:, 0])
     mean_final_score = np.mean(all_results_arr[:, 3])
-    avg_pred_count = np.mean(all_results_arr[:, 1])
-    avg_gt_count = np.mean(all_results_arr[:, 2])
+    count_difference = all_results_arr[:, 1] - all_results_arr[:, 2]
 
     print(f"\nOverall: {len(all_results)} matched detections")
-    print(f"Average count difference (pred - gt): {avg_pred_count - avg_gt_count:.2f}")
+    print(f"Average count difference (pred - gt): {np.mean(count_difference):.2f}")
+    print(f"Variance of count difference (pred - gt): {np.var(count_difference):.2f}")
 
     return mean_final_iou.item(), mean_final_score.item()
 

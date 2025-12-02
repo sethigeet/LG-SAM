@@ -6,8 +6,8 @@ from PIL import Image
 
 from models.sam3 import SAM3Segmenter
 from pipelines.base import BasePipeline
+from utils.bbox import M2BSingle, corners_to_obb5
 from utils.image import load_image
-from utils.bbox import M2B, corners_to_obb5
 
 
 class SAM3Pipeline(BasePipeline):
@@ -59,7 +59,19 @@ class SAM3Pipeline(BasePipeline):
         )
         masks = masks.astype(np.uint8)
 
-        if len(masks) == 0:
+        results = []
+        for mask, prob, score in zip(masks, probs, scores):
+            bbox = M2BSingle(mask, prob, box_type="obb")
+            if bbox is not None:
+                results.append(
+                    {
+                        "oriented_bbox": corners_to_obb5(bbox[:8]),
+                        "mask": mask,
+                        "score": score * bbox[8],
+                    }
+                )
+
+        if len(results) == 0:
             h, w = image.size[1], image.size[0]
             return [
                 {
@@ -69,16 +81,4 @@ class SAM3Pipeline(BasePipeline):
                 }
             ]
 
-        results = []
-        for mask, prob in zip(masks, probs):
-            bboxes = M2B(mask, prob, box_type="obb")
-
-            for bbox, score in zip(bboxes, scores):
-                results.append(
-                    {
-                        "oriented_bbox": corners_to_obb5(bbox[:8]),
-                        "mask": mask,
-                        "score": score * bbox[8],
-                    }
-                )
         return results
