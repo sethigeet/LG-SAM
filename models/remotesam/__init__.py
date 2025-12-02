@@ -77,7 +77,7 @@ class RemoteSAM:
         scores = []
         for box in boxes_with_conf:
             if bbox_type == "obb":
-                boxes.append(corners_to_obb5(box[:8].reshape(4, 2)))
+                boxes.append(corners_to_obb5(box[:8]))
                 scores.append(box[8])
             elif bbox_type == "hbb":
                 boxes.append(box[:4].tolist())
@@ -136,7 +136,7 @@ class RemoteSAM:
             scores = []
             for box in boxes_with_conf:
                 if bbox_type == "obb":
-                    boxes.append(corners_to_obb5(box[:8].reshape(4, 2)))
+                    boxes.append(corners_to_obb5(box[:8]))
                     scores.append(box[8])
                 elif bbox_type == "hbb":
                     boxes.append(box[:4].tolist())

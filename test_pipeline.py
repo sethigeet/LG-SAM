@@ -15,10 +15,10 @@ from PIL import Image
 from shapely.geometry import Polygon
 from tqdm import tqdm
 
-from pipelines.remotesam_sam3 import RemoteSAMSAM3Pipeline
+from pipelines.remotesam_sam3_v2 import RemoteSAMSAM3V2Pipeline
 from utils.bbox import obb5_to_corners, obj_corner_to_polygon
 
-Model = RemoteSAMSAM3Pipeline
+Model = RemoteSAMSAM3V2Pipeline
 
 
 def polygon_iou(poly1: Polygon, poly2: Polygon) -> float:
@@ -288,6 +288,7 @@ def process_result(
 
     results = []
 
+    # print("Detection; ", detection_results)
     for detection_result in detection_results:
         center_x, center_y, width, height, angle = detection_result["oriented_bbox"]
         corners = obb5_to_corners(center_x, center_y, width, height, angle)
@@ -331,8 +332,6 @@ def flush_batch(
             batch_images,  # type: ignore
             batch_prompts,
         )
-
-        print(batch_results)
 
         # Process results
         for i, detection_results in enumerate(batch_results):

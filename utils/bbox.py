@@ -163,12 +163,12 @@ def denormalize_bbox(
 
 def corners_to_obb5(pts: list | np.ndarray) -> List[float]:
     """
-    pts: 4x2 array of corner points in order
+    pts: 1x8 array of corner points in order
          (either clockwise or counter-clockwise)
     returns: [cx, cy, w, h, angle] (in degrees)
     """
 
-    pts = np.asarray(pts, dtype=float)
+    pts = np.asarray(pts, dtype=float).reshape(4, 2)
 
     # 1) center
     cx = pts[:, 0].mean()

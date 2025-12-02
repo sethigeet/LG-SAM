@@ -303,6 +303,7 @@ class SAM3Segmenter:
         inference_state = self._add_points_prompt(
             points=points, labels=[1] * len(points), state=inference_state
         )
+        print("inference state", inference_state['masks_logits'])
 
         # Process outputs
         return self._process_outputs(inference_state, return_scores=return_scores)

@@ -9,7 +9,7 @@ from pipelines.base import BasePipeline
 from utils.image import load_image
 
 
-class RemoteSAMBSegmenter(BasePipeline):
+class RemoteSAMSegmenter(BasePipeline):
     """Wrapper for RemoteSAM segmentation model."""
 
     def __init__(self, device: Optional[torch.device | str] = None):

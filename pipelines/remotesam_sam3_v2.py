@@ -9,7 +9,7 @@ from sklearn.cluster import DBSCAN
 from models.remotesam import RemoteSAM
 from models.sam3 import SAM3Segmenter
 from pipelines.base import BasePipeline
-from utils.bbox import M2B
+from utils.bbox import M2B, corners_to_obb5
 from utils.image import load_image
 
 
@@ -67,6 +67,9 @@ class RemoteSAMSAM3V2Pipeline(BasePipeline):
         masks, probs = self.detector.remote_sam.referring_seg_batch(
             pil_images, text_prompts, return_prob=True
         )
+        
+        print("remote sam masks: ", masks)
+        print("remote sam probs: ", probs)
         for idx in range(len(pil_images)):
             image_results = []
             prob = probs[idx]
@@ -92,12 +95,19 @@ class RemoteSAMSAM3V2Pipeline(BasePipeline):
 
             for cluster_idx in range(len(clusters_by_label)):
                 cluster_points = clusters_by_label[cluster_idx]
+                # print("cluster points", cluster_points)
                 masks, probs = self.sam3.segment_with_points(
                     image=pil_images[idx],
-                    points=cluster_points,
+                    points=np.array(cluster_points),
                     text_prompt=text_prompt,
                 )
-                mask = np.max(masks, axis=0)
+                # print("masks", masks)
+                # print("probs", probs)
+                print("masks shape", masks.shape, "probs shape", probs.shape)
+                if len(masks) == 0:
+                    print(f"No masks found for cluster {cluster_idx} in image {idx}")
+                    continue
+                mask = np.max(masks, axis=0).astype(np.uint8)
                 prob = np.max(probs, axis=0)
                 bboxes = M2B(mask, prob, box_type="obb")
 
@@ -123,7 +133,7 @@ class RemoteSAMSAM3V2Pipeline(BasePipeline):
                 image_results.append(
                     {
                         "mask": mask,
-                        "oriented_bbox": bboxes[best_bbox_idx],
+                        "oriented_bbox": corners_to_obb5(bboxes[best_bbox_idx][:8]),
                         "score": best_bbox_score,
                     }
                 )

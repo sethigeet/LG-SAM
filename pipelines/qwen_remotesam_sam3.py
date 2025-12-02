@@ -233,7 +233,7 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
                     # Translate from crop coordinates to original image coordinates
                     orig_px = crop_px + crop_x1
                     orig_py = crop_py + crop_y1
-                    shifted_points.append([orig_px, orig_py])
+                    shifted_points.extend([orig_px, orig_py])
 
                 conf = obb[8]
 
