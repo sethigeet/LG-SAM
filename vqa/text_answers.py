@@ -4,7 +4,7 @@ import sys
 from PIL import Image
 from tqdm import tqdm
 
-from models import Qwen3VL
+from models.qwen3_vl_8b import Qwen3VL8B
 from prompts import TEXT_ANSWER_PROMPT
 from utils.metrics import bert_bleu_score
 
@@ -12,7 +12,7 @@ if len(sys.argv) != 4:
     print("Usage: python temp.py <annotations_file> <output_file> <images_dir>")
     sys.exit(1)
 
-qwen3vl = Qwen3VL()
+qwen3vl = Qwen3VL8B()
 qwen3vl.load()
 
 
