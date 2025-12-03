@@ -95,6 +95,8 @@ class RemoteSAMSAM3V2Pipeline(BasePipeline):
             pixel_threshold = 0.99
             while len(points) < pixel_count_threshold:
                 points = np.argwhere(rs_prob >= pixel_threshold)
+                # np.argwhere returns [y, x] but we need [x, y]
+                points = points[:, ::-1]
                 pixel_threshold *= 0.9
 
             clusterer = DBSCAN(eps=dbscan_eps, min_samples=dbscan_min_samples).fit(
