@@ -29,6 +29,18 @@ class RemoteSAMSAM3Pipeline(BasePipeline):
         self.detector = RemoteSAM(device=self.device)
         self.sam3 = SAM3Segmenter(device=self.device)
 
+    def process_image(
+        self,
+        image: Union[str, Image.Image, np.ndarray],
+        text_prompt: str,
+        **kwargs,
+    ) -> List[dict]:
+        return self.process_batch(
+            images=[image],
+            text_prompts=[text_prompt],
+            **kwargs,
+        )[0]
+
     def process_batch(
         self,
         images: List[Union[str, Image.Image, np.ndarray]],
@@ -74,6 +86,9 @@ class RemoteSAMSAM3Pipeline(BasePipeline):
                 masks, probs, scores = self.sam3.segment_with_boxes(
                     img, [bbox], prompt, return_scores=True
                 )
+                if len(masks) == 0:
+                    continue
+
                 i = np.argmax(scores)
                 mask = masks[i].astype(np.uint8)
                 prob = probs[i]
