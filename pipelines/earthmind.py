@@ -31,7 +31,6 @@ class EarthMindPipeline(BasePipeline):
         self,
         image: Union[str | Image.Image, np.ndarray],
         text_prompt: str,
-        max_objects: int = 10,
         **kwargs,
     ) -> List[dict]:
         """
@@ -40,15 +39,12 @@ class EarthMindPipeline(BasePipeline):
         Args:
             image: PIL Image or numpy array
             text_prompt: Text description of object to detect
-            max_objects: Maximum number of objects to detect
         Returns:
             List of dictionaries containing 'oriented_bbox' and 'score' for the object
         """
         image = load_image(image)
 
-        bboxes, masks = self.model.detect(
-            image=image, text_prompt=text_prompt, max_objects=max_objects
-        )
+        bboxes, masks = self.model.detect(image=image, text_prompt=text_prompt)
 
         if not bboxes:
             print("Warning: No objects detected!")

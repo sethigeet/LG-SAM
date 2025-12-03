@@ -6,6 +6,7 @@ import threading
 import time
 import traceback
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import astuple, dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, NewType, Optional, Tuple
 
@@ -15,17 +16,25 @@ import torch
 from PIL import Image
 from tqdm import tqdm
 
-from pipelines.falcon import FalconPipeline
+from pipelines.base import BasePipeline
+from pipelines.earthmind import EarthMindPipeline
 from utils.bbox import denormalize_obj_corners, greedy_obb_matching
 
 
-def Model(device: str):
-    return FalconPipeline(device=device)
+def get_model(device: str):
+    return EarthMindPipeline(device=device)
 
 
-# Custom types
-#                                  IoU, gt_count, pred_count, score, acc_05, acc_07
-TResult = NewType("TResult", Tuple[float, int, int, float, float, float])
+@dataclass
+class Result:
+    iou: float
+    gt_count: int
+    pred_count: int
+    score: float
+    acc_05: float
+    acc_07: float
+
+
 TBatchMetadata = NewType("TBatchMetadata", Tuple[str, List[List[float]], str, int])
 
 
@@ -179,22 +188,22 @@ def process_result(
     detection_results: List[dict],
     batch_metadata: TBatchMetadata,
     viz_dir: Optional[str] = None,
-) -> List[TResult]:
+) -> List[Result]:
     ann_filename, gt_obj_corners, referring_sentence, obj_idx = batch_metadata
 
     if not detection_results:
         return []
 
-    results: List[TResult] = list(
+    results: List[Result] = list(
         [
-            (
-                match[2],
-                len(gt_obj_corners),
-                len(detection_results),
-                match[2]
+            Result(
+                iou=match[2],
+                gt_count=len(gt_obj_corners),
+                pred_count=len(detection_results),
+                score=match[2]
                 * math.exp(-2.5 * abs(len(gt_obj_corners) - len(detection_results))),
-                int(match[2] >= 0.5),
-                int(match[2] >= 0.7),
+                acc_05=int(match[2] >= 0.5),
+                acc_07=int(match[2] >= 0.7),
             )
             for match in greedy_obb_matching(
                 [
@@ -226,8 +235,8 @@ def flush_batch(
     batch_images: List[Image.Image],
     batch_prompts: List[str],
     batch_metadata: List[TBatchMetadata],
-    pipeline: Model,
-    results: Dict[str, List[TResult]],
+    pipeline: BasePipeline,
+    results: Dict[str, List[Result]],
     viz_dir: Optional[str] = None,
 ) -> None:
     if not batch_images:
@@ -269,7 +278,7 @@ def process_annotation_batch(
     batch_size: int = 4,
     viz_dir: Optional[str] = None,
     progress_counter: Optional[Any] = None,
-) -> List[Tuple[Any, List[TResult]]]:
+) -> List[Tuple[Any, List[Result]]]:
     """
     Process a batch of annotation objects using batched inference.
 
@@ -298,10 +307,10 @@ def process_annotation_batch(
         device = "cpu"
 
     # Initialize pipeline for this GPU (load once for the batch)
-    pipeline = Model(device=device)
+    pipeline = get_model(device=device)
     pipeline.load_models()
 
-    results: Dict[str, List[TResult]] = {}  # Map filename to list of results
+    results: Dict[str, List[Result]] = {}  # Map filename to list of results
 
     # Buffers for batch processing
     batch_images = []
@@ -381,7 +390,7 @@ def process_annotation_objects(
     batch_size: int = 4,
     viz_dir: Optional[str] = None,
     progress_counter: Optional[Any] = None,
-) -> List[Tuple[Any, List[TResult]]]:
+) -> List[Tuple[Any, List[Result]]]:
     return process_annotation_batch(
         list(range(len(annotation_objects))),
         lambda x: annotation_objects[x],
@@ -395,7 +404,7 @@ def process_annotation_objects(
 
 def get_process_annotation_files(
     annotations_dir: str,
-) -> Callable[[Any], List[Tuple[Any, List[TResult]]]]:
+) -> Callable[[Any], List[Tuple[Any, List[Result]]]]:
     def loader(ann_id: Any) -> Dict:
         with open(Path(annotations_dir) / ann_id, "r") as f:  # type: ignore
             return json.load(f)
@@ -406,7 +415,7 @@ def get_process_annotation_files(
         gpu_id: int,
         batch_size: int = 4,
         viz_dir: Optional[str] = None,
-    ) -> List[Tuple[Any, List[TResult]]]:
+    ) -> List[Tuple[Any, List[Result]]]:
         return process_annotation_batch(
             annotation_files, loader, images_dir, gpu_id, batch_size, viz_dir
         )
@@ -548,7 +557,7 @@ def test_pipeline_on_vrsbench(
 
     # Process in parallel using ProcessPoolExecutor
     all_results = []
-    results_dict: Dict[str, List[TResult]] = {}
+    results_dict: Dict[str, List[Result]] = {}
 
     # Create shared counter for progress tracking using Manager
     # Manager allows sharing objects across processes with 'spawn' method
@@ -599,7 +608,6 @@ def test_pipeline_on_vrsbench(
                     batch_results = future.result()
                     for ann_filename, image_results in batch_results:
                         if image_results:
-                            all_results.extend(image_results)
                             results_dict[ann_filename] = (
                                 results_dict.get(ann_filename, []) + image_results
                             )
@@ -627,7 +635,8 @@ def test_pipeline_on_vrsbench(
             continue
 
         # Unpack results
-        results_arr = np.array(image_results)
+        results_arr = np.array([astuple(result) for result in image_results])
+        all_results.extend(results_arr)
         mean_iou = np.mean(results_arr[:, 0])
         score = np.mean(results_arr[:, 3])
 
