@@ -45,7 +45,6 @@ class Falcon:
             model_name,
             trust_remote_code=True,
             device_map=self.device,
-            use_flash_attn=False,
         )
         self.processor = AutoProcessor.from_pretrained(
             model_name, trust_remote_code=True, device_map=self.device
@@ -137,6 +136,10 @@ class Falcon:
             List of lists, each containing [x1, y1, x2, y2, x3, y3, x4, y4] boxes
         """
 
+        text_prompts = [
+            f"Detect {text_prompt}\nUse oriented bounding boxes."
+            for text_prompt in text_prompts
+        ]
         inputs = self.processor(
             text=text_prompts, images=images, return_tensors="pt"
         ).to(self.device)

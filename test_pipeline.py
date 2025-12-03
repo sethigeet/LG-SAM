@@ -15,15 +15,12 @@ import torch
 from PIL import Image
 from tqdm import tqdm
 
-from pipelines.majority_voting import MajorityVoting
-from pipelines.remotesam import RemoteSAMPipeline
-# from pipelines.remotesam_sam3 import RemoteSAMSAM3Pipeline
-from pipelines.sam3 import SAM3Pipeline
+from pipelines.falcon import FalconPipeline
 from utils.bbox import denormalize_obj_corners, greedy_obb_matching
 
 
 def Model(device: str):
-    return RemoteSAMPipeline(device=device)
+    return FalconPipeline(device=device)
 
 
 # Custom types
