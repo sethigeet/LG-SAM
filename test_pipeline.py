@@ -17,25 +17,18 @@ from tqdm import tqdm
 
 from pipelines.majority_voting import MajorityVoting
 from pipelines.remotesam import RemoteSAMPipeline
-from pipelines.remotesam_sam3 import RemoteSAMSAM3Pipeline
+# from pipelines.remotesam_sam3 import RemoteSAMSAM3Pipeline
 from pipelines.sam3 import SAM3Pipeline
 from utils.bbox import denormalize_obj_corners, greedy_obb_matching
 
 
 def Model(device: str):
-    return MajorityVoting(
-        [
-            RemoteSAMPipeline(device),
-            RemoteSAMSAM3Pipeline(device),
-            SAM3Pipeline(device),
-        ],
-        device=device,
-    )
+    return RemoteSAMPipeline(device=device)
 
 
 # Custom types
-#                                  IoU, gt_count, pred_count, score
-TResult = NewType("TResult", Tuple[float, int, int, float])
+#                                  IoU, gt_count, pred_count, score, acc_05, acc_07
+TResult = NewType("TResult", Tuple[float, int, int, float, float, float])
 TBatchMetadata = NewType("TBatchMetadata", Tuple[str, List[List[float]], str, int])
 
 
@@ -198,13 +191,15 @@ def process_result(
     results: List[TResult] = list(
         [
             (
-                d[2],
+                match[2],
                 len(gt_obj_corners),
                 len(detection_results),
-                d[2]
+                match[2]
                 * math.exp(-2.5 * abs(len(gt_obj_corners) - len(detection_results))),
+                int(match[2] >= 0.5),
+                int(match[2] >= 0.7),
             )
-            for d in greedy_obb_matching(
+            for match in greedy_obb_matching(
                 [
                     detection_result["oriented_bbox"]
                     for detection_result in detection_results
@@ -658,12 +653,17 @@ def test_pipeline_on_vrsbench(
     mean_final_iou = np.mean(all_results_arr[:, 0])
     mean_final_score = np.mean(all_results_arr[:, 3])
     count_difference = all_results_arr[:, 1] - all_results_arr[:, 2]
+    acc_05 = np.mean(all_results_arr[:, 4])
+    acc_07 = np.mean(all_results_arr[:, 5])
 
     print(f"\nOverall: {len(all_results)} matched detections")
     print(
-        f"Average count difference (pred - gt): {np.mean(count_difference):.2f} ({np.mean(all_results_arr[:, 2]):.2f} - {np.mean(all_results_arr[:, 1]):.2f})"
+        f"Average count difference (pred - gt): {np.mean(count_difference):.4f} ({np.mean(all_results_arr[:, 2]):.4f} - {np.mean(all_results_arr[:, 1]):.4f})"
     )
-    print(f"Variance of count difference (pred - gt): {np.var(count_difference):.2f}")
+    print(f"Average absolute count difference: {np.mean(np.abs(count_difference)):.4f}")
+    print(f"Variance of count difference (pred - gt): {np.var(count_difference):.4f}")
+    print(f"Accuracy @ IoU 0.5: {acc_05:.4f}")
+    print(f"Accuracy @ IoU 0.7: {acc_07:.4f}")
 
     return mean_final_iou.item(), mean_final_score.item()
 
