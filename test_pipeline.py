@@ -18,11 +18,13 @@ from tqdm import tqdm
 
 from pipelines.base import BasePipeline
 from pipelines.earthmind import EarthMindPipeline
+from pipelines.remotesam import RemoteSAMPipeline
+from pipelines.sam3 import SAM3Pipeline
 from utils.bbox import denormalize_obj_corners, greedy_obb_matching
 
 
 def get_model(device: str):
-    return EarthMindPipeline(device=device)
+    return SAM3Pipeline(device=device)
 
 
 @dataclass
