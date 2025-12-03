@@ -643,7 +643,7 @@ def test_pipeline_on_vrsbench(
         if len(image_results) > 0:
             print(
                 f"{ann_filename}: {len(image_results)} objects matched, "
-                f"mean IoU: {mean_iou:.4f}, score: {score:.4f} (pred: {results_arr[0, 2]}, gt: {results_arr[0, 1]})"
+                f"mean IoU: {mean_iou:.4f}, score: {score:.4f} (pred: {np.sum(results_arr[:, 2])}, gt: {np.sum(results_arr[:, 1])})"
             )
         else:
             print(
