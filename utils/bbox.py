@@ -1,10 +1,10 @@
 """Bounding box utilities for oriented bounding box calculation."""
 
 from typing import Annotated, List, Optional, Tuple, Union
-from shapely.geometry import Polygon
 
 import cv2
 import numpy as np
+from shapely.geometry import Polygon
 
 
 def mask_to_bbox(
@@ -15,6 +15,7 @@ def mask_to_bbox(
 
     Args:
         mask: Binary segmentation mask as numpy array (H, W) with values 0 or 1/255
+        threshold: Threshold value (0-1) used to decide which pixels belong to a bounding box
 
     Returns:
         List of bounding boxes, each as (x1, y1, x2, y2) in pixel coordinates
@@ -196,6 +197,14 @@ def obb5_to_corners(cx, cy, w, h, theta):
     pts[:, 1] += cy
 
     return pts
+
+
+def hbb_to_corners(hbb: List[float]) -> List[float]:
+    """
+    Convert horizontal bounding box to its 4 corner points.
+    """
+    x1, y1, x2, y2 = hbb
+    return [x1, y1, x2, y1, x2, y2, x1, y2]
 
 
 def M2B_woEPOC(mask, probs, conf_threshold, box_type):
@@ -389,8 +398,8 @@ def obj_corners_iou(
     Calculate IoU between two object corners.
 
     Args:
-        obj_corners1: First object corners [x1, y1, x2, y2, x3, y3, x4, y4]
-        obj_corners2: Second object corners [x1, y1, x2, y2, x3, y3, x4, y4]
+        obj_corners1: First object corners
+        obj_corners2: Second object corners
 
     Returns:
         IoU value between 0 and 1
@@ -422,6 +431,70 @@ def obj_corners_iou(
         return max(0.0, min(1.0, iou))
     except Exception:
         return 0.0
+
+
+def compute_area_rectangle(
+    corners: Union[List[float], np.ndarray]
+) -> float:
+    """
+    Compute area of oriented bounding box given its corner points. 
+    
+    Args:
+        corners: List or array of 8 values [x1, y1, x2, y2, x3, y3, x4, y4]
+    
+    Returns:
+        Area of the oriented bounding box
+    """
+    x1, y1, x2, y2, x3, y3, x4, y4 = corners
+    return 1/2 * abs(x1*y2 + x2*y3 + x3*y4 + x4*y1 - y1*x2 - y2*x3 - y3*x4 - y4*x1)
+
+
+def greedy_obb_matching(
+    obj_corners_list_1: List[List[float]], obj_corners_list_2: List[List[float]]
+) -> List[Tuple[int, int, float]]:
+    """
+    Match predicted object corners to ground truth object corners using greedy IoU matching.
+
+    Args:
+        obj_corners_list_1: List of predicted object corners
+        obj_corners_list_2: List of ground truth object corners
+
+    Returns:
+        List of tuples (obj_corners_1_idx, obj_corners_2_idx, iou) for matched pairs
+    """
+    if len(obj_corners_list_1) == 0 or len(obj_corners_list_2) == 0:
+        return []
+
+    # Calculate IoU matrix
+    iou_matrix = np.zeros((len(obj_corners_list_1), len(obj_corners_list_2)))
+    for i, obj_corners_1 in enumerate(obj_corners_list_1):
+        for j, obj_corners_2 in enumerate(obj_corners_list_2):
+            iou_matrix[i, j] = obj_corners_iou(obj_corners_1, obj_corners_2)
+
+    # Greedy matching: match highest IoU pairs first
+    matches = []
+    used_obj_corners_1 = set()
+    used_obj_corners_2 = set()
+
+    # Sort by IoU descending
+    sorted_indices = np.dstack(
+        np.unravel_index(np.argsort(-iou_matrix.ravel()), iou_matrix.shape)
+    )[0]
+
+    for idx in sorted_indices:
+        obj_corners_1_idx = int(idx[0])
+        obj_corners_2_idx = int(idx[1])
+        if (
+            obj_corners_1_idx not in used_obj_corners_1
+            and obj_corners_2_idx not in used_obj_corners_2
+        ):
+            iou = float(iou_matrix[obj_corners_1_idx, obj_corners_2_idx])
+            if iou > 0:
+                matches.append((obj_corners_1_idx, obj_corners_2_idx, iou))
+                used_obj_corners_1.add(obj_corners_1_idx)
+                used_obj_corners_2.add(obj_corners_2_idx)
+
+    return matches
 
 
 def compute_area_rectangle(

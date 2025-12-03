@@ -144,7 +144,7 @@ def remove_haziness(image: Image.Image) -> Image.Image:
 
     # Apply contrast-limited adaptive histogram equalization (CLAHE)
     lab = cv2.cvtColor(np.array(image.convert("RGB")), cv2.COLOR_RGB2LAB)
-    l, a, b = cv2.split(lab)
+    l, a, b = cv2.split(lab)  # noqa: E741
     clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
     cl = clahe.apply(l)
     limg = cv2.merge((cl, a, b))

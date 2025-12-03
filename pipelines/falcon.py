@@ -4,10 +4,9 @@ import numpy as np
 import torch
 from PIL import Image
 
-from models.falcon import CoordinatesQuantizer, FalconModelWrapper
+from models.falcon import Falcon
 from pipelines.base import BasePipeline
 from utils.image import load_image
-from utils.bbox import M2B, corners_to_obb5
 
 
 class FalconPipeline(BasePipeline):
@@ -21,15 +20,29 @@ class FalconPipeline(BasePipeline):
             device: Device to run on ('cuda', 'cpu', or None for auto-detection)
         """
         super().__init__(device=device)
-    
+
     def _initialize_models(self):
-        self.quantizer = CoordinatesQuantizer("floor", (1000, 1000))
-        self.model = FalconModelWrapper(device=self.device)
-        
+        self.model = Falcon(device=self.device)
+
     def process_image(
         self,
         image: Union[str | Image.Image, np.ndarray],
         text_prompt: str,
+        **kwargs,
+    ) -> List[dict]:
+        """
+        Process a single image and text prompt to generate segmentation masks.
+        """
+        return self.process_batch(
+            images=[image],
+            text_prompts=[text_prompt],
+            **kwargs,
+        )[0]
+
+    def process_batch(
+        self,
+        images: List[Union[str | Image.Image, np.ndarray]],
+        text_prompts: List[str],
         **kwargs,
     ) -> List[dict]:
         """
@@ -39,37 +52,29 @@ class FalconPipeline(BasePipeline):
             images: List of PIL Images or numpy arrays
             text_prompts: List of text descriptions for each image
         Returns:
-            List of lists of dictionaries containing 'mask' and 'prob' for each image   
+            List of lists of dictionaries containing 'mask' and 'prob' for each image
         """
-        
+
         if not self._models_loaded:
             self.load_models()
-            
-        image = load_image(image)
-        image_size = (image.width, image.height)
-        # print("image size: ", image_size)
-        
-        
-        text_prompt = f"Detect {text_prompt}\nUse oriented bounding boxes."
-        # print("falcon text prompt: ", text_prompt)
-        
-        bboxes = self.model.infer(
-            image,  # type: ignore
-            text_prompt,
-            self.quantizer,
+
+        images = [load_image(image) for image in images]
+
+        bboxes_list = self.model.detect_batch(
+            images,  # type: ignore
+            text_prompts,
         )
 
         results = []
-        for bbox in bboxes:
-            results.append(
-                {
-                    "oriented_bbox": corners_to_obb5(bbox),
-                    "mask": None,
-                    "score": 0,
-                }
-            )
-        # print("falcon results: ", results)
+        for bboxes in bboxes_list:
+            image_results = []
+            for bbox in bboxes:
+                image_results.append(
+                    {
+                        "oriented_bbox": bbox,
+                        "mask": None,
+                        "score": 0,
+                    }
+                )
+            results.append(image_results)
         return results
-        
-        
-        

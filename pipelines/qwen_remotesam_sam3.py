@@ -10,7 +10,7 @@ from models.remotesam import RemoteSAM
 from models.sam3 import SAM3Segmenter
 from pipelines.base import BasePipeline
 from prompts import REWRITE_PROMPT
-from utils.bbox import M2B, corners_to_obb5
+from utils.bbox import M2B, hbb_to_corners
 from utils.image import load_image, remove_haziness
 
 
@@ -199,13 +199,7 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
 
             if len(masks) == 0:
                 res = {
-                    "oriented_bbox": [
-                        (roi_x1 + roi_x2) / 2,
-                        (roi_y1 + roi_y2) / 2,
-                        roi_y2 - roi_y1,
-                        roi_x2 - roi_x1,
-                        -90.0,
-                    ],
+                    "oriented_bbox": hbb_to_corners([roi_x1, roi_y1, roi_x2, roi_y2]),
                     "score": 1.0,
                     "mask": None,
                     "generated_image": generated_image,
@@ -237,11 +231,9 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
 
                 conf = obb[8]
 
-                bbox5 = corners_to_obb5(shifted_points)
-
                 # Create result dict
                 res = {
-                    "oriented_bbox": bbox5,
+                    "oriented_bbox": shifted_points,
                     "score": conf,
                     "mask": None,
                     "generated_image": generated_image,
@@ -275,7 +267,7 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
         if not image_results:
             image_results.append(
                 {
-                    "oriented_bbox": [w // 2, h // 2, h, w, -90.0],
+                    "oriented_bbox": hbb_to_corners([0, 0, w, h]),
                     "score": 1.0,
                     "mask": None,
                     "generated_image": generated_image,

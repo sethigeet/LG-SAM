@@ -3,7 +3,7 @@ from typing import List, Optional, Tuple, Union
 import numpy as np
 import torch
 from PIL import Image
-from transformers import AutoProcessor
+from transformers import AutoProcessor, Florence2ForConditionalGeneration
 
 MODEL_ID = "florence-community/Florence-2-large-ft"
 

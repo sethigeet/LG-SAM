@@ -5,7 +5,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-from utils.bbox import M2B
+from utils.bbox import M2B, hbb_to_corners
 from utils.image import load_image
 
 
@@ -72,7 +72,7 @@ class BasePipeline(ABC):
         bboxes: List[List[float]],
         masks: Union[List[np.ndarray], np.ndarray],
         probs: Union[List[np.ndarray], np.ndarray],
-    ) -> List[Tuple[float, float, float, float, float]]:
+    ) -> List[List[float]]:
         """
         Calculate oriented bounding boxes from masks.
 
@@ -94,12 +94,7 @@ class BasePipeline(ABC):
                 oriented_bbox = oriented_bboxes[0]
             else:
                 # Fallback to axis-aligned bbox if no oriented bbox found
-                x1, y1, x2, y2 = bbox
-                center_x = (x1 + x2) / 2.0
-                center_y = (y1 + y2) / 2.0
-                width = abs(x2 - x1)
-                height = abs(y2 - y1)
-                oriented_bbox = (center_x, center_y, width, height, 0.0)
+                oriented_bbox = hbb_to_corners(bbox)
 
             oriented_bboxes_list.append(oriented_bbox)
 
@@ -107,19 +102,17 @@ class BasePipeline(ABC):
 
     def _create_result_dicts(
         self,
-        bboxes: List[List[float]],
+        oriented_bboxes: List[List[float]],
         masks: List[np.ndarray],
         scores: List[float],
-        oriented_bboxes: List[Tuple[float, float, float, float, float]],
     ) -> List[Dict]:
         """
         Create result dictionaries from detection outputs.
 
         Args:
-            bboxes: List of initial bounding boxes [x1, y1, x2, y2]
+            oriented_bboxes: List of oriented bounding boxes
             masks: List of binary segmentation masks
             scores: List of confidence scores
-            oriented_bboxes: List of oriented bounding boxes
 
         Returns:
             List of dictionaries, each containing:
@@ -128,8 +121,8 @@ class BasePipeline(ABC):
             - 'score': Confidence score
         """
         results = []
-        for idx, (bbox, mask, score, oriented_bbox) in enumerate(
-            zip(bboxes, masks, scores, oriented_bboxes)
+        for idx, (oriented_bbox, mask, score) in enumerate(
+            zip(oriented_bboxes, masks, scores)
         ):
             result = {
                 "mask": mask,
@@ -180,7 +173,7 @@ class BasePipeline(ABC):
         )
 
         oriented_bboxes = self._calculate_oriented_bboxes(bboxes, masks, probs)
-        results = self._create_result_dicts(bboxes, masks, scores, oriented_bboxes)
+        results = self._create_result_dicts(oriented_bboxes, masks, scores)
 
         return results
 
