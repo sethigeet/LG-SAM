@@ -1,12 +1,12 @@
 import concurrent.futures
-from typing import List, Optional, Union
+from typing import List, Optional, Tuple, Union
 
 import numpy as np
 import torch
 from PIL import Image
 
 from pipelines.base import BasePipeline
-from utils.bbox import greedy_obb_matching
+from utils.bbox import greedy_obb_matching, hbb_to_corners
 from utils.image import load_image
 
 
@@ -41,7 +41,9 @@ class MajorityVotingPipeline(BasePipeline):
                 pipeline.load_models()
             self._models_loaded = True
 
-    def _vote(self, results_list: List[List[dict]]) -> List[dict]:
+    def _vote(
+        self, results_list: List[List[dict]], image_size: Tuple[int, int]
+    ) -> List[dict]:
         """
         Perform majority voting on the results from multiple pipelines.
 
@@ -52,12 +54,22 @@ class MajorityVotingPipeline(BasePipeline):
         Returns:
             The result list from the pipeline that has the highest average IoU with others.
         """
+        backup_bbox = hbb_to_corners([0, 0, image_size[0], image_size[1]])
+
         num_pipelines = len(results_list)
         miou_matrix = np.zeros((num_pipelines, num_pipelines))
         for i in range(num_pipelines):
             for j in range(i + 1, num_pipelines):
-                obbs_i = [res["oriented_bbox"] for res in results_list[i]]
-                obbs_j = [res["oriented_bbox"] for res in results_list[j]]
+                obbs_i = [
+                    res["oriented_bbox"]
+                    for res in results_list[i]
+                    if res["oriented_bbox"] != backup_bbox
+                ]
+                obbs_j = [
+                    res["oriented_bbox"]
+                    for res in results_list[j]
+                    if res["oriented_bbox"] != backup_bbox
+                ]
                 matches = greedy_obb_matching(obbs_i, obbs_j)
                 if len(matches) == 0:
                     miou = 0.0
@@ -101,7 +113,7 @@ class MajorityVotingPipeline(BasePipeline):
             ]
             results_list = [f.result() for f in futures]
 
-        return self._vote(results_list)
+        return self._vote(results_list, image.size)
 
     def process_batch(
         self,
@@ -143,6 +155,6 @@ class MajorityVotingPipeline(BasePipeline):
             image_i_results = [
                 pipeline_res[i] for pipeline_res in all_pipelines_results
             ]
-            final_results.append(self._vote(image_i_results))
+            final_results.append(self._vote(image_i_results, images[i].size))  # type: ignore
 
         return final_results
