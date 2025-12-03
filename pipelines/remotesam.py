@@ -6,6 +6,7 @@ from PIL import Image
 
 from models.remotesam import RemoteSAM
 from pipelines.base import BasePipeline
+from utils.bbox import hbb_to_corners
 from utils.image import load_image
 
 
@@ -14,7 +15,7 @@ class RemoteSAMPipeline(BasePipeline):
 
     def __init__(self, device: Optional[torch.device | str] = None):
         """
-        Initialize RemoteSAM segmenter.
+        Initialize RemoteSAM pipeline.
 
         Args:
             device: Device to run on ('cuda', 'cpu', or None for auto-detection)
@@ -29,7 +30,7 @@ class RemoteSAMPipeline(BasePipeline):
         - self.sam3: The SAM3Segmenter instance
         """
         self.model = RemoteSAM(device=self.device)
-        
+
     def process_image(
         self,
         image: Union[str | Image.Image, np.ndarray],
@@ -43,30 +44,14 @@ class RemoteSAMPipeline(BasePipeline):
             images: List of PIL Images or numpy arrays
             text_prompts: List of text descriptions for each image
         Returns:
-            List of lists of dictionaries containing 'mask' and 'prob' for each image   
+            List of lists of dictionaries containing 'mask' and 'prob' for each image
         """
-        
-        if not self._models_loaded:
-            self.load_models()
-            
-        image = load_image(image)
 
-        bboxes, scores = self.model.detect(
-            image,  # type: ignore
-            text_prompt,
-            bbox_type="obb",
-        )
-
-        results = []
-        for bbox, score in zip(bboxes, scores):
-            results.append(
-                {
-                    "oriented_bbox": bbox,
-                    "mask": None,
-                    "score": score,
-                }
-            )
-        return results
+        return self.process_batch(
+            images=[image],
+            text_prompts=[text_prompt],
+            **kwargs,
+        )[0]
 
     def process_batch(
         self,
@@ -99,7 +84,7 @@ class RemoteSAMPipeline(BasePipeline):
         )
 
         results = []
-        for idx, (bboxes, scores) in enumerate(zip(bboxes_list, scores_list)):
+        for img, bboxes, scores in zip(images, bboxes_list, scores_list):
             image_results = []
             for bbox, score in zip(bboxes, scores):
                 image_results.append(
@@ -109,5 +94,14 @@ class RemoteSAMPipeline(BasePipeline):
                         "score": score,
                     }
                 )
+            if len(image_results) == 0:
+                image_results.append(
+                    {
+                        "oriented_bbox": hbb_to_corners([0, 0, img.width, img.height]),
+                        "mask": None,
+                        "score": 0.0,
+                    }
+                )
             results.append(image_results)
+
         return results

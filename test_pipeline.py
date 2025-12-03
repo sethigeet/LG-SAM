@@ -7,112 +7,36 @@ import time
 import traceback
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Callable, Dict, List, NewType, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, NewType, Optional, Tuple
 
 import cv2
 import numpy as np
 import torch
 from PIL import Image
-from shapely.geometry import Polygon
 from tqdm import tqdm
 
-from pipelines.remotesam_sam3_v2 import RemoteSAMSAM3V2Pipeline
-from utils.bbox import denormalize_obj_corners, obb5_to_corners
+from pipelines.majority_voting import MajorityVoting
+from pipelines.remotesam import RemoteSAMPipeline
+from pipelines.remotesam_sam3 import RemoteSAMSAM3Pipeline
+from pipelines.sam3 import SAM3Pipeline
+from utils.bbox import denormalize_obj_corners, greedy_obb_matching
 
-Model = RemoteSAMSAM3V2Pipeline
+
+def Model(device: str):
+    return MajorityVoting(
+        [
+            RemoteSAMPipeline(device),
+            RemoteSAMSAM3Pipeline(device),
+            SAM3Pipeline(device),
+        ],
+        device=device,
+    )
+
 
 # Custom types
 #                                  IoU, gt_count, pred_count, score
 TResult = NewType("TResult", Tuple[float, int, int, float])
 TBatchMetadata = NewType("TBatchMetadata", Tuple[str, List[List[float]], str, int])
-
-
-def obj_corners_iou(
-    obj_corners1: Union[List[float], np.ndarray],
-    obj_corners2: Union[List[float], np.ndarray],
-) -> float:
-    """
-    Calculate IoU between two object corners.
-
-    Args:
-        obj_corners1: First object corners
-        obj_corners2: Second object corners
-
-    Returns:
-        IoU value between 0 and 1
-    """
-    if isinstance(obj_corners1, list):
-        obj_corners1 = np.array(obj_corners1)
-    if isinstance(obj_corners2, list):
-        obj_corners2 = np.array(obj_corners2)
-
-    poly1 = Polygon(obj_corners1.reshape(4, 2))
-    poly2 = Polygon(obj_corners2.reshape(4, 2))
-
-    if not poly1.is_valid or not poly2.is_valid:
-        # Try to fix invalid polygons
-        poly1 = poly1.buffer(0)
-        poly2 = poly2.buffer(0)
-
-    if not poly1.is_valid or not poly2.is_valid:
-        return 0.0
-
-    try:
-        intersection = poly1.intersection(poly2)
-        union = poly1.union(poly2)
-
-        if union.area == 0:
-            return 0.0
-
-        iou = intersection.area / union.area
-        return max(0.0, min(1.0, iou))
-    except Exception:
-        return 0.0
-
-
-def match_predictions_to_ground_truth(
-    pred_obj_corners_list: List[List[float]], gt_obj_corners_list: List[List[float]]
-) -> List[Tuple[int, int, float]]:
-    """
-    Match predicted object corners to ground truth object corners using greedy IoU matching.
-
-    Args:
-        pred_obj_corners_list: List of predicted object corners
-        gt_obj_corners_list: List of ground truth object corners
-
-    Returns:
-        List of tuples (pred_idx, gt_idx, iou) for matched pairs
-    """
-    if len(pred_obj_corners_list) == 0 or len(gt_obj_corners_list) == 0:
-        return []
-
-    # Calculate IoU matrix
-    iou_matrix = np.zeros((len(pred_obj_corners_list), len(gt_obj_corners_list)))
-    for i, pred_obj_corners in enumerate(pred_obj_corners_list):
-        for j, gt_obj_corners in enumerate(gt_obj_corners_list):
-            iou_matrix[i, j] = obj_corners_iou(pred_obj_corners, gt_obj_corners)
-
-    # Greedy matching: match highest IoU pairs first
-    matches = []
-    used_pred = set()
-    used_gt = set()
-
-    # Sort by IoU descending
-    sorted_indices = np.dstack(
-        np.unravel_index(np.argsort(-iou_matrix.ravel()), iou_matrix.shape)
-    )[0]
-
-    for idx in sorted_indices:
-        pred_idx = int(idx[0])
-        gt_idx = int(idx[1])
-        if pred_idx not in used_pred and gt_idx not in used_gt:
-            iou = float(iou_matrix[pred_idx, gt_idx])
-            if iou > 0:
-                matches.append((pred_idx, gt_idx, iou))
-                used_pred.add(pred_idx)
-                used_gt.add(gt_idx)
-
-    return matches
 
 
 def visualize_result(
@@ -162,17 +86,18 @@ def visualize_result(
 
     for result in results:
         # Draw oriented bbox (green)
-        center_x, center_y, width, height, angle = result["oriented_bbox"]
-        rotated_rect = (
-            (int(center_x), int(center_y)),
-            (int(width), int(height)),
-            angle,
+        points = np.array(result["oriented_bbox"]).reshape(4, 2).astype(np.int32)
+        cv2.polylines(
+            vis_image, [points], isClosed=True, color=(0, 255, 0), thickness=2
         )
-        box_points = cv2.boxPoints(rotated_rect)
-        box_points = np.int32(box_points)
-        cv2.drawContours(vis_image, [box_points], 0, (0, 255, 0), 2)  # type: ignore
         if vis_generated_image is not None:
-            cv2.drawContours(vis_generated_image, [box_points], 0, (0, 255, 0), 2)  # type: ignore
+            cv2.polylines(
+                vis_generated_image,
+                [points],
+                isClosed=True,
+                color=(0, 255, 0),
+                thickness=2,
+            )
 
         # Overlay mask
         mask = result.get("mask", None)
@@ -279,11 +204,9 @@ def process_result(
                 d[2]
                 * math.exp(-2.5 * abs(len(gt_obj_corners) - len(detection_results))),
             )
-            for d in match_predictions_to_ground_truth(
+            for d in greedy_obb_matching(
                 [
-                    obb5_to_corners(*detection_result["oriented_bbox"])
-                    .flatten()
-                    .tolist()
+                    detection_result["oriented_bbox"]
                     for detection_result in detection_results
                 ],
                 gt_obj_corners,

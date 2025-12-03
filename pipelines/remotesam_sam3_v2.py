@@ -11,7 +11,7 @@ from models.remotesam import RemoteSAM
 from models.sam3 import SAM3Segmenter
 from pipelines.base import BasePipeline
 from prompts import EXTRACT_OBJECT_CLASS_PROMPT
-from utils.bbox import M2B, corners_to_obb5
+from utils.bbox import M2B
 from utils.image import load_image
 
 
@@ -145,7 +145,7 @@ class RemoteSAMSAM3V2Pipeline(BasePipeline):
                 image_results.append(
                     {
                         "mask": mask,
-                        "oriented_bbox": corners_to_obb5(bboxes[best_bbox_idx][:8]),
+                        "oriented_bbox": bboxes[best_bbox_idx][:8],
                         "score": best_bbox_score,
                     }
                 )

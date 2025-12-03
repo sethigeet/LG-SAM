@@ -4,7 +4,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-from utils.bbox import M2B, corners_to_obb5
+from utils.bbox import M2B
 
 from .model import RemoteSAM as RemoteSAMWrapper
 from .model import init_demo_model
@@ -55,35 +55,12 @@ class RemoteSAM:
             - bounding_boxes: List of [center_x, center_y, width, height] in pixel coordinates
             - scores: List of confidence scores
         """
-        assert bbox_type in ["hbb", "obb"], "Invalid bbox type"
-
-        if not self._loaded:
-            self.load()
-
-        # Convert numpy array to PIL Image if needed
-        if isinstance(image, np.ndarray):
-            image = Image.fromarray(image).convert("RGB")
-        elif not isinstance(image, Image.Image):
-            image = Image.open(image).convert("RGB")
-
-        # Run inference
-        masks, probs = self.remote_sam.referring_seg(
-            image, text_prompt, return_prob=True
+        boxes, scores = self.detect_batch(
+            images=[image],
+            text_prompts=[text_prompt],
+            bbox_type=bbox_type,
         )
-        masks = masks.astype(np.uint8)
-        boxes_with_conf = np.array(M2B(masks, probs, box_type=bbox_type))
-
-        boxes = []
-        scores = []
-        for box in boxes_with_conf:
-            if bbox_type == "obb":
-                boxes.append(corners_to_obb5(box[:8]))
-                scores.append(box[8])
-            elif bbox_type == "hbb":
-                boxes.append(box[:4].tolist())
-                scores.append(box[4])
-
-        return boxes, scores
+        return boxes[0], scores[0]
 
     def detect_batch(
         self,
@@ -131,15 +108,15 @@ class RemoteSAM:
         bboxes_list = []
         scores_list = []
         for mask, prob in zip(masks, probs):
-            boxes_with_conf = np.array(M2B(mask, prob, box_type=bbox_type))
+            boxes_with_conf = M2B(mask, prob, box_type=bbox_type)
             boxes = []
             scores = []
             for box in boxes_with_conf:
                 if bbox_type == "obb":
-                    boxes.append(corners_to_obb5(box[:8]))
+                    boxes.append(box[:8])
                     scores.append(box[8])
                 elif bbox_type == "hbb":
-                    boxes.append(box[:4].tolist())
+                    boxes.append(box[:4])
                     scores.append(box[4])
 
             bboxes_list.append(boxes)

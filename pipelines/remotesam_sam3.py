@@ -7,7 +7,7 @@ from PIL import Image
 from models.remotesam import RemoteSAM
 from models.sam3 import SAM3Segmenter
 from pipelines.base import BasePipeline
-from utils.bbox import M2B, corners_to_obb5
+from utils.bbox import M2B, hbb_to_corners
 from utils.image import load_image
 
 
@@ -80,21 +80,23 @@ class RemoteSAMSAM3Pipeline(BasePipeline):
                 score2 = scores[i]
                 oriented_bboxes = M2B(mask, prob, box_type="obb")
                 if len(oriented_bboxes) > 0:
-                    oriented_bbox = corners_to_obb5(oriented_bboxes[0][:8])
+                    oriented_bbox = oriented_bboxes[0][:8]
                 else:
-                    oriented_bbox = (
-                        (bbox[0] + bbox[2]) / 2,
-                        (bbox[1] + bbox[3]) / 2,
-                        bbox[3] - bbox[1],
-                        bbox[2] - bbox[0],
-                        -90.0,
-                    )
+                    oriented_bbox = hbb_to_corners(bbox)
 
                 image_results.append(
                     {
                         "mask": mask,
                         "oriented_bbox": oriented_bbox,
                         "score": score1 * score2,
+                    }
+                )
+            if len(image_results) == 0:
+                image_results.append(
+                    {
+                        "oriented_bbox": hbb_to_corners([0, 0, img.width, img.height]),
+                        "mask": None,
+                        "score": 0.0,
                     }
                 )
             results.append(image_results)

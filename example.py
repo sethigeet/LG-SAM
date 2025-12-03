@@ -18,25 +18,12 @@ print(f"\nFound {len(results)} objects:")
 for i, result in enumerate(results):
     print(f"\nObject {i + 1}:")
     print(f"  Score: {result['score']:.3f}")
-    center_x, center_y, width, height, angle = result["oriented_bbox"]
-    print(
-        f"  Oriented bbox: center=({center_x:.1f}, {center_y:.1f}), "
-        f"size=({width:.1f}, {height:.1f}), angle={angle:.1f}°"
-    )
+    points = np.array(result["oriented_bbox"]).reshape(4, 2).astype(np.int32)
+    print(f"  Oriented bbox: points=({points}), ")
     print(f"  Mask shape: {result['mask'].shape}")
 
 # Draw the results on the image
 img = cv2.imread(image_path)
-
-# for result in results:
-#     center_x, center_y, width, height, angle = result["oriented_bbox"]
-#     cv2.rectangle(
-#         img,
-#         (int(center_x - width / 2), int(center_y - height / 2)),
-#         (int(center_x + width / 2), int(center_y + height / 2)),
-#         (0, 0, 255),
-#         2,
-#     )
 
 # Visualize the mask
 
@@ -50,10 +37,7 @@ for i, result in enumerate(results):
     # alpha (image transparency), beta (mask transparency), gamma (constant added to result)
     overlay = cv2.addWeighted(image, 0.7, colored_mask, 0.3, 0)
 
-    center_x, center_y, width, height, angle = result["oriented_bbox"]
-    rotated_rect = ((center_x, center_y), (width, height), angle)
-    box_points = cv2.boxPoints(rotated_rect)
-    box_points = np.int32(box_points)  # Convert to integer coordinates
-    cv2.drawContours(overlay, [box_points], 0, (0, 255, 0), 2)
+    points = np.array(result["oriented_bbox"]).reshape(4, 2).astype(np.int32)
+    cv2.polylines(overlay, [points], isClosed=True, color=(0, 255, 0), thickness=2)
 
     cv2.imwrite(f"result_{i}.png", overlay)
