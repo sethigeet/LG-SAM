@@ -6,7 +6,7 @@ import torch
 from PIL import Image
 from transformers import AutoModelForCausalLM, AutoProcessor
 
-CHECKPOINT = "checkpoints/Falcon-Single-Instruction-Large"
+CHECKPOINT = "./checkpoints/Falcon-Single-Instruction-Large"
 
 
 class CoordinatesQuantizer:
