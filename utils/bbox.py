@@ -422,3 +422,19 @@ def obj_corners_iou(
         return max(0.0, min(1.0, iou))
     except Exception:
         return 0.0
+
+
+def compute_area_rectangle(
+    corners: Union[List[float], np.ndarray]
+) -> float:
+    """
+    Compute area of oriented bounding box given its corner points. 
+    
+    Args:
+        corners: List or array of 8 values [x1, y1, x2, y2, x3, y3, x4, y4]
+    
+    Returns:
+        Area of the oriented bounding box
+    """
+    x1, y1, x2, y2, x3, y3, x4, y4 = corners
+    return 1/2 * abs(x1*y2 + x2*y3 + x3*y4 + x4*y1 - y1*x2 - y2*x3 - y3*x4 - y4*x1)

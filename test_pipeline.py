@@ -16,10 +16,10 @@ from PIL import Image
 from shapely.geometry import Polygon
 from tqdm import tqdm
 
-from pipelines.remotesam_sam3_v2 import RemoteSAMSAM3V2Pipeline
+from pipelines.remotesam import RemoteSAMPipeline
 from utils.bbox import denormalize_obj_corners, obb5_to_corners
 
-Model = RemoteSAMSAM3V2Pipeline
+Model = RemoteSAMPipeline
 
 # Custom types
 #                                  IoU, gt_count, pred_count, score

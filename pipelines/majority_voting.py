@@ -15,7 +15,7 @@ class MajorityVoting(BasePipeline):
     """Class to perform majority voting on multiple model predictions."""
 
     def __init__(self, 
-                 models: List[BasePipeline], 
+                 models: List[BasePipeline] = None, 
                  device: Optional[torch.device | str] = None
                  ):
         """
@@ -25,7 +25,15 @@ class MajorityVoting(BasePipeline):
             device: Device to run on ('cuda', 'cpu', or None for auto-detection)
         """
         super().__init__(device=device)
-        self.models = models
+        self.models = []
+        if models is not None:
+            for model in models:
+                print(model)
+                self.models.append(model)
+    
+    def __call__(self, device=None, models=None):
+        """Make the instance callable to create new instances."""
+        return MajorityVoting(models=models, device=device)
     
     def _initialize_models(self):
         pass  # Models are initialized externally
@@ -75,14 +83,15 @@ class MajorityVoting(BasePipeline):
                 miou_row.append(miou)
             miou_matrix.append(miou_row)
         
+        
+        
         sum_miou = [sum(row) for row in miou_matrix]
         
         best_model_idx = sum_miou.index(max(sum_miou))
         
         return results_list[best_model_idx]
 
-            
-            
-    
-        
-    
+
+
+
+
