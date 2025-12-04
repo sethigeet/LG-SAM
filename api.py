@@ -19,13 +19,13 @@ from pipelines.sam3 import SAM3Pipeline
 
 # fmt: off
 # Models
-earthmind = EarthMind(device="cuda:1"); earthmind.load()
-earthmind_ft = EarthMind(load_finetuned=True, device="cuda:1"); earthmind_ft.load()
+earthmind = EarthMind(device="cuda:0"); earthmind.load()
+earthmind_ft = EarthMind(load_finetuned=True, device="cuda:0"); earthmind_ft.load()
 # falcon = Falcon(); falcon.load()
-sam3 = SAM3Segmenter(device="cuda:1"); sam3.load()
-remotesam = RemoteSAM(device="cuda:1"); remotesam.load()
-qwen3_vl_8b = Qwen3VL8B(device="cuda:1"); qwen3_vl_8b.load()
-qwen_image_edit = QwenImageEditGenerator(device="cuda:0"); qwen_image_edit.load()
+sam3 = SAM3Segmenter(device="cuda:0"); sam3.load()
+remotesam = RemoteSAM(device="cuda:0"); remotesam.load()
+qwen3_vl_8b = Qwen3VL8B(device="cuda:0"); qwen3_vl_8b.load()
+qwen_image_edit = QwenImageEditGenerator(device="cuda:1"); qwen_image_edit.load()
 
 # Pipelines
 earthmind_pipeline = EarthMindPipeline(); earthmind_pipeline.model = earthmind
@@ -44,7 +44,7 @@ pipeline = MajorityVotingPipeline(
         remotesam_pipeline,
         remotesam_sam3_pipeline,
         remotesam_sam3_v2_pipeline,
-        # qwen_remotesam_sam3_pipeline,
+        qwen_remotesam_sam3_pipeline,
     ],
 )
 pipeline.load_models()
