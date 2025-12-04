@@ -41,15 +41,28 @@ class Falcon:
         self.device = (
             device if device else ("cuda" if torch.cuda.is_available() else "cpu")
         )
+        self.model_name = model_name
+        self.quantizer = CoordinatesQuantizer()
+        self._loaded = False
+
+    def load(self):
+        """Load the Falcon model and processor."""
+        if self._loaded:
+            return
+
+        print(f"Loading Falcon model from {self.model_name}...")
         self.model = AutoModelForCausalLM.from_pretrained(
-            model_name,
+            self.model_name,
             trust_remote_code=True,
             device_map=self.device,
         )
         self.processor = AutoProcessor.from_pretrained(
-            model_name, trust_remote_code=True, device_map=self.device
+            self.model_name,
+            trust_remote_code=True,
+            device_map=self.device,
         )
-        self.quantizer = CoordinatesQuantizer()
+        self._loaded = True
+        print(f"Falcon model loaded on {self.device}")
 
     def extract_hbb_bboxes(self, text: str) -> List:
         """
