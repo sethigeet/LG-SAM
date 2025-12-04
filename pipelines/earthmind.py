@@ -6,6 +6,7 @@ from PIL import Image
 
 from models.earthmind import EarthMind
 from pipelines.base import BasePipeline
+from utils.bbox import hbb_to_corners
 from utils.image import load_image
 
 
@@ -31,7 +32,6 @@ class EarthMindPipeline(BasePipeline):
         self,
         image: Union[str | Image.Image, np.ndarray],
         text_prompt: str,
-        max_objects: int = 10,
         **kwargs,
     ) -> List[dict]:
         """
@@ -40,21 +40,18 @@ class EarthMindPipeline(BasePipeline):
         Args:
             image: PIL Image or numpy array
             text_prompt: Text description of object to detect
-            max_objects: Maximum number of objects to detect
         Returns:
             List of dictionaries containing 'oriented_bbox' and 'score' for the object
         """
         image = load_image(image)
 
-        bboxes, masks = self.model.detect(
-            image=image, text_prompt=text_prompt, max_objects=max_objects
-        )
+        bboxes, masks = self.model.detect(image=image, text_prompt=text_prompt)
 
         if not bboxes:
             print("Warning: No objects detected!")
             return [
                 {
-                    "oriented_bbox": bboxes,
+                    "oriented_bbox": hbb_to_corners([0, 0, image.width, image.height]),
                     "mask": None,
                     "score": 0.0,
                 }

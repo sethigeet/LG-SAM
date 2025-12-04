@@ -8,7 +8,8 @@ from transformers import AutoModel, AutoTokenizer
 
 from utils.image import load_image
 
-CHECKPOINT = "sy1998/EarthMind-4B"
+CHECKPOINT = "./checkpoints/EarthMind-4B"
+FINETUNED_CHECKPOINT = "./checkpoints/EarthMind-4B-ft"
 
 
 def _contour_to_obb(contour):
@@ -177,7 +178,9 @@ def _merge_masks(masks, image_width, image_height):
 class EarthMind:
     """EarthMind segmentation model wrapper."""
 
-    def __init__(self, device: Optional[torch.device | str] = None):
+    def __init__(
+        self, device: Optional[torch.device | str] = None, load_finetuned: bool = False
+    ):
         """
         Initialize EarthMind segmenter.
 
@@ -188,6 +191,7 @@ class EarthMind:
             device if device else ("cuda" if torch.cuda.is_available() else "cpu")
         )
         self._loaded = False
+        self.load_finetuned = load_finetuned
 
     def load(self):
         """
@@ -198,7 +202,7 @@ class EarthMind:
 
         print("Loading EarthMind model...")
         self.model = AutoModel.from_pretrained(
-            CHECKPOINT,
+            FINETUNED_CHECKPOINT if self.load_finetuned else CHECKPOINT,
             torch_dtype="auto",
             trust_remote_code=True,
             use_flash_attn=True,
@@ -207,7 +211,8 @@ class EarthMind:
         self.model.eval()
 
         self.tokenizer = AutoTokenizer.from_pretrained(
-            CHECKPOINT, trust_remote_code=True
+            FINETUNED_CHECKPOINT if self.load_finetuned else CHECKPOINT,
+            trust_remote_code=True,
         )
         print(f"EarthMind model loaded on {self.device}")
         self._loaded = True
@@ -216,8 +221,7 @@ class EarthMind:
         self,
         image: Union[Image.Image, np.ndarray],
         text_prompt: str,
-        max_objects: int = 10,
-    ) -> Tuple[List[List[float]], np.ndarray]:
+    ) -> Tuple[List[List[float]], List[np.ndarray]]:
         """
         Detect objects in an image using text prompt.
         """
@@ -225,12 +229,11 @@ class EarthMind:
             self.load()
 
         pil_image = load_image(image)
-        image_width, image_height = image.size
-        result = self.model.predict_forward_multi_object(
+        image_width, image_height = pil_image.size
+        result = self.model.predict_forward(
             image=pil_image,
             text=f"<image>Please segment {text_prompt}",
             tokenizer=self.tokenizer,
-            max_objects=max_objects,
         )
         masks = []
         if result.get("prediction_masks") and len(result["prediction_masks"]) > 0:
@@ -240,8 +243,32 @@ class EarthMind:
                     masks.append(mask)
 
         if len(masks) == 0:
-            return [], None
+            return [], []
 
         merged_mask = _merge_masks(masks, image_width, image_height)
         bboxes = _mask_to_oriented_bboxes(merged_mask, image_width, image_height)
         return bboxes, [merged_mask] * len(bboxes)
+
+    def answer(
+        self,
+        image: Union[Image.Image, np.ndarray],
+        text_prompt: str,
+    ) -> str:
+        """
+        Answer a question about the image using text prompt.
+        """
+        if not self._loaded:
+            self.load()
+
+        pil_image = load_image(image)
+        result = self.model.predict_forward(
+            image=pil_image,
+            text=f"<image>{text_prompt}",
+            tokenizer=self.tokenizer,
+        )
+        return (
+            result["prediction"]
+            .replace("<|end|>", "")
+            .replace("<|endoftext|>", "")
+            .strip()
+        )

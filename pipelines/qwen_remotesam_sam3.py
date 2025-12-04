@@ -10,7 +10,7 @@ from models.remotesam import RemoteSAM
 from models.sam3 import SAM3Segmenter
 from pipelines.base import BasePipeline
 from prompts import REWRITE_PROMPT
-from utils.bbox import M2B, hbb_to_corners
+from utils.bbox import M2B, hbb_to_corners, compute_area_rectangle
 from utils.image import load_image, remove_haziness
 
 
@@ -61,7 +61,7 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
         num_inference_steps: int = 50,
         true_cfg_scale: float = 4.0,
         generator_seed: Optional[int] = None,
-        rewrite_prompt: bool = True,
+        rewrite_prompt: bool = False,
         crop_padding: int = 10,
         **kwargs,
     ) -> List[Dict]:
@@ -87,13 +87,13 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
         pil_image = load_image(image)
 
         # Step 0: Batch rewrite prompts
-        if rewrite_prompt:
-            if "{prompt}" in REWRITE_PROMPT:
-                rewriting_prompt = REWRITE_PROMPT.format(prompt=text_prompt)
-            else:
-                rewriting_prompt = f"{REWRITE_PROMPT}\nOriginal Prompt: {text_prompt}"
+        # if rewrite_prompt:
+        #     if "{prompt}" in REWRITE_PROMPT:
+        #         rewriting_prompt = REWRITE_PROMPT.format(prompt=text_prompt)
+        #     else:
+        #         rewriting_prompt = f"{REWRITE_PROMPT}\nOriginal Prompt: {text_prompt}"
 
-            text_prompt = self.qwen3vl.generate(pil_image, rewriting_prompt)  # type: ignore
+        #     text_prompt = self.qwen3vl.generate(pil_image, rewriting_prompt)  # type: ignore
 
         # Step 1: Generate images with Qwen
         generated_image = self.qwen_image_edit.generate(
@@ -273,8 +273,19 @@ class QwenRemoteSAMSAM3Pipeline(BasePipeline):
                     "generated_image": generated_image,
                 }
             )
+            
+        image_results_final = []
+        max_area = max(
+            image_results, key=lambda x: compute_area_rectangle(x["oriented_bbox"])
+        )
+        for image_result in image_results:
+            oriented_bbox = image_result["oriented_bbox"]
+            if compute_area_rectangle(oriented_bbox) >= 0.3 * compute_area_rectangle(
+                max_area["oriented_bbox"]
+            ):
+                image_results_final.append(image_result)
 
-        return image_results
+        return image_results_final
 
     def process_batch(
         self,

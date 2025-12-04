@@ -75,7 +75,7 @@ class QwenImageEditGenerator:
 
         # Augment the prompts
         # augmented_prompt = f"Draw a single bright red outline rectangle (ie. don't fill it in) around {prompt}. Make sure you draw a the rectangle only around the object described in the prompt. Make sure that you only draw a single rectangle. Do not draw any other rectangles or objects. Do not remove any existing objects from the image. Only add the new rectangle and make no other changes to the image."
-        augmented_prompt = f"Draw a single bright red outline rectangle (ie. don't fill it in) around {prompt}. Make sure that you only draw a single rectangle. DO NOT modify the image in any other way. Assume that all the objects specified in the prompt are visible in the image and you are not allowed to add any new objects. You must find them in the image and draw the rectangle around them and not add any the objects."
+        augmented_prompt = f"Draw bright red outline rectangles (ie. don't fill it in) around {prompt}. DO NOT modify the image in any other way. Assume that all the objects specified in the prompt are visible in the image and you are not allowed to add any new objects. You must find them in the image and draw the rectangle around them and not add any new objects."
         # augmented_prompt = f"""
         # # General Instructions
         # - Make sure you draw a the rectangle only around the object described in the prompt

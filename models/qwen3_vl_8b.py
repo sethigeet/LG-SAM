@@ -17,7 +17,8 @@ class Qwen3VL8B:
     def __init__(
         self,
         device: Optional[Union[torch.device, str]] = None,
-        model_id: str = "Qwen/Qwen3-VL-8B-Instruct",
+        #model_id: str = "Qwen/Qwen3-VL-8B-Instruct",
+        model_id: str = "/home/eesel/panav.shah/.cache/huggingface/hub/models--Qwen--Qwen3-VL-8B-Instruct/snapshots/0c351dd01ed87e9c1b53cbc748cba10e6187ff3b",
         load_finetuned: bool = False,
     ):
         """

@@ -1,12 +1,24 @@
 import cv2
 import numpy as np
 
-from pipelines.qwen_sam3 import QwenSAM3Pipeline
+from pipelines.remotesam import RemoteSAMPipeline
+from pipelines.sam3 import SAM3Pipeline
+from pipelines.remotesam_sam3 import RemoteSAMSAM3Pipeline
+# from pipelines.remotesam_sam3_v2 import RemoteSAMSAM3V2Pipeline
+from pipelines.earthmind import EarthMindPipeline
+from pipelines.majority_voting import MajorityVotingPipeline
 
-image_path = "sample.png"
-text_prompt = "the tennis court which have no courts its right"
+image_path = "/home/eesel/panav.shah/coding_stuff/input_images/img1.jpeg"
+text_prompt = "roads"
 
-pipeline = QwenSAM3Pipeline()
+pipeline = RemoteSAMPipeline()
+pipeline = MajorityVotingPipeline([
+    RemoteSAMPipeline(),
+    SAM3Pipeline(),
+    RemoteSAMSAM3Pipeline(),
+    EarthMindPipeline(),
+])
+
 results = pipeline.process_image(
     image=image_path,
     text_prompt=text_prompt,
@@ -20,7 +32,7 @@ for i, result in enumerate(results):
     print(f"  Score: {result['score']:.3f}")
     points = np.array(result["oriented_bbox"]).reshape(4, 2).astype(np.int32)
     print(f"  Oriented bbox: points=({points}), ")
-    print(f"  Mask shape: {result['mask'].shape}")
+    # print(f"  Mask shape: {result['mask'].shape}")
 
 # Draw the results on the image
 img = cv2.imread(image_path)
@@ -29,15 +41,15 @@ img = cv2.imread(image_path)
 
 for i, result in enumerate(results):
     image = cv2.imread(image_path)
-    mask = result["mask"]
-    colored_mask = np.zeros_like(image, dtype=np.uint8)
-    colored_mask[mask == 1] = [0, 255, 0]  # Set green color for masked area
+    # mask = result["mask"]
+    # colored_mask = np.zeros_like(image, dtype=np.uint8)
+    # colored_mask[mask == 1] = [0, 255, 0]  # Set green color for masked area
 
     # Blend the original image and the colored mask
     # alpha (image transparency), beta (mask transparency), gamma (constant added to result)
-    overlay = cv2.addWeighted(image, 0.7, colored_mask, 0.3, 0)
+    # overlay = cv2.addWeighted(image, 0.7, colored_mask, 0.3, 0)
 
     points = np.array(result["oriented_bbox"]).reshape(4, 2).astype(np.int32)
-    cv2.polylines(overlay, [points], isClosed=True, color=(0, 255, 0), thickness=2)
+    cv2.polylines(image, [points], isClosed=True, color=(0, 255, 0), thickness=2)
 
-    cv2.imwrite(f"result_{i}.png", overlay)
+    cv2.imwrite(f"/home/eesel/panav.shah/coding_stuff/output_images/result_{i}.png", image)
