@@ -21,29 +21,29 @@ from pipelines.sam3 import SAM3Pipeline
 # Models
 earthmind = EarthMind(); earthmind.load()
 earthmind_ft = EarthMind(load_finetuned=True); earthmind_ft.load()
-falcon = Falcon(); falcon.load()
-sam3 = SAM3Segmenter(); sam3.load()
-remotesam = RemoteSAM(); remotesam.load()
-qwen3_vl_8b = Qwen3VL8B(); qwen3_vl_8b.load()
+#falcon = Falcon(); falcon.load()
+#sam3 = SAM3Segmenter(); sam3.load()
+# remotesam = RemoteSAM(); remotesam.load()
+#qwen3_vl_8b = Qwen3VL8B(); qwen3_vl_8b.load()
 
 # Pipelines
 earthmind_pipeline = EarthMindPipeline(); earthmind_pipeline.model = earthmind
-falcon_pipeline = FalconPipeline(); falcon_pipeline.model = falcon
-sam3_pipeline = SAM3Pipeline(); sam3_pipeline.model = sam3
-remotesam_pipeline = RemoteSAMPipeline(); remotesam_pipeline.model = remotesam
-remotesam_sam3_pipeline = RemoteSAMSAM3Pipeline(); remotesam_sam3_pipeline.detector = remotesam; remotesam_sam3_pipeline.sam3 = sam3
-remotesam_sam3_v2_pipeline = RemoteSAMSAM3V2Pipeline(); remotesam_sam3_v2_pipeline.qwen = qwen3_vl_8b; remotesam_sam3_v2_pipeline.detector = remotesam; remotesam_sam3_v2_pipeline.sam3 = sam3
-qwen_remotesam_sam3_pipeline = QwenRemoteSAMSAM3Pipeline(); qwen_remotesam_sam3_pipeline.qwen3vl = qwen3_vl_8b; qwen_remotesam_sam3_pipeline.sam3 = sam3; qwen_remotesam_sam3_pipeline.remotesam = remotesam
+#falcon_pipeline = FalconPipeline(); falcon_pipeline.model = falcon
+#sam3_pipeline = SAM3Pipeline(); sam3_pipeline.model = sam3
+#remotesam_pipeline = RemoteSAMPipeline(); remotesam_pipeline.model = remotesam
+#remotesam_sam3_pipeline = RemoteSAMSAM3Pipeline(); remotesam_sam3_pipeline.detector = remotesam; remotesam_sam3_pipeline.sam3 = sam3
+#remotesam_sam3_v2_pipeline = RemoteSAMSAM3V2Pipeline(); remotesam_sam3_v2_pipeline.qwen = qwen3_vl_8b; remotesam_sam3_v2_pipeline.detector = remotesam; remotesam_sam3_v2_pipeline.sam3 = sam3
+#qwen_remotesam_sam3_pipeline = QwenRemoteSAMSAM3Pipeline(); qwen_remotesam_sam3_pipeline.qwen3vl = qwen3_vl_8b; qwen_remotesam_sam3_pipeline.sam3 = sam3; qwen_remotesam_sam3_pipeline.remotesam = remotesam
 
 pipeline = MajorityVotingPipeline(
     pipelines=[
         earthmind_pipeline,
-        falcon_pipeline,
-        sam3_pipeline,
-        remotesam_pipeline,
-        remotesam_sam3_pipeline,
-        remotesam_sam3_v2_pipeline,
-        qwen_remotesam_sam3_pipeline,
+        # falcon_pipeline,
+        # sam3_pipeline,
+        #remotesam_pipeline,
+        # remotesam_sam3_pipeline,
+        # remotesam_sam3_v2_pipeline,
+        # qwen_remotesam_sam3_pipeline,
     ],
 )
 pipeline.load_models()
@@ -102,3 +102,25 @@ def generate_bboxes(image: Image.Image, question: str) -> list[list[float]]:
         ]
         for bbox in pipeline.process_image(image, question)
     ]
+
+
+# def classify_prompt(image: Image.Image, prompt: str) -> int:
+#     ## have to check which type of prompt it is out of these 5 types caption (0), grounding (1), binary (2), semantic (3), numeric (4) using qwen3 vl 8b model
+#     modified_prompt = f"Classify the following prompt into one of these categories: caption, grounding, binary, semantic, numeric. Prompt: {prompt}"
+#     response = qwen3_vl_8b.answer(image, modified_prompt)
+#     if "caption" in response.lower():
+#         return 0
+#     elif "grounding" in response.lower():
+#         return 1
+#     elif "binary" in response.lower():
+#         return 2
+#     elif "semantic" in response.lower():
+#         return 3
+#     elif "numeric" in response.lower():
+#         return 4
+#     else:
+#         return 0
+
+    
+
+

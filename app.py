@@ -6,12 +6,13 @@ from pathlib import Path
 import shutil
 import uvicorn
 import numpy as np
-
+from PIL import Image
 from pipelines.remotesam import RemoteSAMPipeline
 from pipelines.sam3 import SAM3Pipeline
 from pipelines.earthmind import EarthMindPipeline
 from pipelines.image_classifier import classify_image_simple
 
+from api import generate_caption, answer_boolean_question, answer_numerical_question, answer_text_question, generate_bboxes
 
 app = FastAPI(title="ISRO MODELS PIPELINE BACKEND")
 
@@ -78,9 +79,9 @@ async def caption_query(
     try:
         with open(temp_path, "wb") as buffer:
             shutil.copyfileobj(image.file, buffer)
-
-        caption_result = pipeline3.generate_caption(image=str(temp_path))
-        return JSONResponse(content={"caption": caption_result})
+        temp_image = Image.open(temp_path)
+        caption_result = generate_caption(temp_image)
+        return JSONResponse(content={"caption_result": caption_result})
 
     except Exception as e:
         print(f"Error generating caption: {str(e)}")
@@ -108,10 +109,9 @@ async def binary_query(
     try:
         with open(temp_path, "wb") as buffer:
             shutil.copyfileobj(image.file, buffer)
-
-        grounding_result = pipeline2.grounding(
-            image=str(temp_path), text_prompt=text_prompt)
-        return JSONResponse(content={"grounding": grounding_result})
+        temp_image = Image.open(temp_path)
+        binary_result = answer_boolean_question(temp_image, text_prompt)
+        return JSONResponse(content={"binary_result": binary_result})
 
     except Exception as e:
         print(f"Error in grounding: {str(e)}")
@@ -140,9 +140,9 @@ async def semantic_query(
         with open(temp_path, "wb") as buffer:
             shutil.copyfileobj(image.file, buffer)
 
-        segmentation_result = pipeline2.semantic_segmentation(
-            image=str(temp_path), text_prompt=text_prompt)
-        return JSONResponse(content={"segmentation": segmentation_result})
+        temp_image = Image.open(temp_path)
+        semantic_result = answer_text_question(temp_image, text_prompt)
+        return JSONResponse(content={"semantic_result": semantic_result})
 
     except Exception as e:
         print(f"Error in semantic segmentation: {str(e)}")
@@ -170,9 +170,8 @@ async def numeric_query(
     try:
         with open(temp_path, "wb") as buffer:
             shutil.copyfileobj(image.file, buffer)
-
-        counting_result = pipeline2.counting(
-            image=str(temp_path), text_prompt=text_prompt)
+        temp_image = Image.open(temp_path)
+        counting_result = answer_numerical_question(temp_image, text_prompt)
         return JSONResponse(content={"count": counting_result})
 
     except Exception as e:
@@ -202,8 +201,8 @@ async def grounding_query(
         with open(temp_path, "wb") as buffer:
             shutil.copyfileobj(image.file, buffer)
 
-        grounding_result = pipeline1.grounding(
-            image=str(temp_path), text_prompt=text_prompt)
+        temp_image = Image.open(temp_path)
+        grounding_result = generate_bboxes(temp_image, text_prompt)
         return JSONResponse(content={"grounding": grounding_result})
 
     except Exception as e:
@@ -214,106 +213,69 @@ async def grounding_query(
         if temp_path.exists():
             temp_path.unlink()
 
+# @app.post("/prompt-classifier/")
+# async def prompt_classifier(
+#     text_prompt: str = Form(...),
+#     device: str = Form("cuda")
+# ):
+#     try:
+#         classification = pipeline1.classify_prompt(text_prompt=text_prompt)
+#         return JSONResponse(content={"identified_type": classification})
 
-@app.post("/predict-image/")
-async def predict_image(
-    image: UploadFile = File(...),
-    text_prompt: Optional[str] = Form(None),
-    device: str = Form("cuda")
-):
-    if not image.filename.endswith(('.png', '.jpg', '.jpeg', '.tiff')):
-        raise HTTPException(status_code=400, detail="Invalid image format.")
-
-    temp_dir = Path("temp_uploads")
-    temp_dir.mkdir(exist_ok=True)
-    temp_path = temp_dir / image.filename
-
-    try:
-        with open(temp_path, "wb") as buffer:
-            shutil.copyfileobj(image.file, buffer)
-
-        results = pipeline1.process_image(
-            image=str(temp_path), text_prompt=text_prompt)
-        bboxes = [result['oriented_bbox'] for result in results]
-        bboxes = [[int(coord) for coord in bbox] for bbox in bboxes]
-
-        return JSONResponse(content={"bboxes": bboxes})
-
-    except Exception as e:
-        print(f"Error processing image: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-    finally:
-        if temp_path.exists():
-            temp_path.unlink()
+#     except Exception as e:
+#         print(f"Error classifying prompt: {str(e)}")
+#         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/prompt-classifier/")
-async def prompt_classifier(
-    text_prompt: str = Form(...),
-    device: str = Form("cuda")
-):
-    try:
-        classification = pipeline1.classify_prompt(text_prompt=text_prompt)
-        return JSONResponse(content={"identified_type": classification})
+# @app.post("/web-replier/")
+# async def web_replier(
+#     text_prompt: str = Form(...),
+#     image: UploadFile = File(None)
+# ):
+#     temp_path = None
+#     try:
+#         if image:
+#             if not image.filename.endswith(('.png', '.jpg', '.jpeg', '.tiff')):
+#                 raise HTTPException(
+#                     status_code=400, detail="Invalid image format.")
 
-    except Exception as e:
-        print(f"Error classifying prompt: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
+#             temp_dir = Path("temp_uploads")
+#             temp_dir.mkdir(exist_ok=True)
+#             temp_path = temp_dir / image.filename
+                
+#             with open(temp_path, "wb") as buffer:
+#                 shutil.copyfileobj(image.file, buffer)
+#                 temp_image = Image.open(temp_path)
+#         image_type = classify_image_simple(
+#             str(temp_path)) if temp_path else "unknown"
+#         prompt_type = classify_prompt(temp_image, text_prompt)
+#         # mapping = {
+#         #     'caption': 0,
+#         #     'grounding': 1,
+#         #     'binary': 2,
+#         #     'semantic': 3,
+#         #     'numeric': 4,
+#         # }
+#         if prompt_type == 0:
+#             result = generate_caption(temp_image)
+#         elif prompt_type == 1:
+#             result = generate_bboxes(temp_image, text_prompt)
+#         elif prompt_type == 2:
+#             result = answer_boolean_question(temp_image, text_prompt)
+#         elif prompt_type == 3:
+#             result = answer_text_question(temp_image, text_prompt)
+#         elif prompt_type == 4:
+#             result = answer_numerical_question(temp_image, text_prompt)
+        
+#         return JSONResponse(content={"response": result, "image_type": image_type, "prompt_type": prompt_type})
 
+#     except Exception as e:
+#         print(f"Error generating web reply: {str(e)}")
+#         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/web-replier/")
-async def web_replier(
-    text_prompt: str = Form(...),
-    image: UploadFile = File(None)
-):
-    temp_path = None
-    try:
-        if image:
-            if not image.filename.endswith(('.png', '.jpg', '.jpeg', '.tiff')):
-                raise HTTPException(
-                    status_code=400, detail="Invalid image format.")
-
-            temp_dir = Path("temp_uploads")
-            temp_dir.mkdir(exist_ok=True)
-            temp_path = temp_dir / image.filename
-
-            with open(temp_path, "wb") as buffer:
-                shutil.copyfileobj(image.file, buffer)
-
-        image_type = classify_image_simple(
-            str(temp_path)) if temp_path else "unknown"
-        prompt_type = pipeline1.classify_prompt(text_prompt=text_prompt)
-        mapping = {
-            'caption': 0,
-            'grounding': 1,
-            'binary': 2,
-            'semantic': 3,
-            'numeric': 4,
-        }
-        if mapping[prompt_type] == 0:
-            pass
-        elif mapping[prompt_type] == 1:
-            pass
-        elif mapping[prompt_type] == 2:
-            pass
-        elif mapping[prompt_type] == 3:
-            pass
-        else:
-            pass
-        response = pipeline3.generate_response(
-            text_prompt=text_prompt,
-            image=str(temp_path) if temp_path else None
-        )
-        return JSONResponse(content={"response": response})
-
-    except Exception as e:
-        print(f"Error generating web reply: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-    finally:
-        if temp_path and temp_path.exists():
-            temp_path.unlink()
+#     finally:
+#         if temp_path and temp_path.exists():
+#             temp_path.unlink()
 
 if __name__ == "__main__":
     uvicorn.run(
