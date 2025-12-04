@@ -57,7 +57,17 @@ The API will be available at `http://localhost:8001`.
 
 The API endpoints are:
 
-TODO: Add API endpoints
+- **POST `/classify-image/`** — Classifies the uploaded satellite image into SAR and OPTICAL.
+
+- **POST `/caption-query/`** — Generates a descriptive caption for the uploaded image.
+
+- **POST `/binary-query/`** — Answers yes/no (binary) questions about the uploaded image.
+
+- **POST `/semantic-query/`** — Provides an answer to questions about scene features.
+
+- **POST `/numeric-query/`** — Returns numerical answers such as counts or quantities from the image.
+
+- **POST `/grounding-query/`** — Generates bounding boxes and grounding results based on the prompt and image content.
 
 ### Direct Pipeline Usage
 
