@@ -104,3 +104,19 @@ User Input: {question}
 
 Object Class:
 """
+
+EXTRACT_NUMERIC_QUESTION_TYPE_PROMPT = """
+# Image Query Analyzer
+You are a professional image query analyzer. Your task is to analyze the image and the user-provided question and determine whether the question is about the amount of objects/counting objects in the image or something else.
+You should output True if the question is about the amount of objects/counting objects in the image, otherwise output False.
+
+## Output Format Example
+- Do not output any other text than the boolean answer. Just return the boolean answer (True or False).
+- For example,
+    - if the question is "How many objects are there in the image?", the output should be True.
+    - if the question is "What is the number written at the bottom of the image?", the output should be False.
+
+User Input: {question}
+
+Output (True or False):
+"""

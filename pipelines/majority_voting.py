@@ -1,5 +1,7 @@
 import concurrent.futures
 from typing import List, Optional, Tuple, Union
+import concurrent.futures
+from typing import List, Optional, Tuple, Union
 
 import numpy as np
 import torch
@@ -38,8 +40,6 @@ class MajorityVotingPipeline(BasePipeline):
         Load models.
         """
         if not self._models_loaded:
-            self.pipelines[1].detector = self.pipelines[0].model
-            # self.pipelines[2].sam3 = self.pipelines[1].model
             for pipeline in self.pipelines:
                 pipeline.load_models()
             self._models_loaded = True
@@ -105,11 +105,8 @@ class MajorityVotingPipeline(BasePipeline):
         Returns:
             List of dictionaries containing 'oriented_bbox', 'mask' and 'score' for the image
         """
-
         if not self._models_loaded:
             self.load_models()
-
-        image = load_image(image)
 
         with concurrent.futures.ThreadPoolExecutor() as executor:
             futures = [

@@ -18,23 +18,16 @@ from tqdm import tqdm
 
 from pipelines.base import BasePipeline
 from pipelines.earthmind import EarthMindPipeline
-from pipelines.majority_voting import MajorityVotingPipeline
 from pipelines.remotesam import RemoteSAMPipeline
-from pipelines.remotesam_sam3_v2 import RemoteSAMSAM3V2Pipeline
 from pipelines.sam3 import SAM3Pipeline
+from pipelines.majority_voting import MajorityVotingPipeline
+from pipelines.falcon import FalconPipeline
 from pipelines.remotesam_sam3 import RemoteSAMSAM3Pipeline
-from pipelines.qwen_remotesam_sam3 import QwenRemoteSAMSAM3Pipeline
 from utils.bbox import denormalize_obj_corners, greedy_obb_matching
 
 
 def get_model(device: str):
-    return MajorityVotingPipeline([
-        RemoteSAMPipeline(),
-        SAM3Pipeline(),
-        RemoteSAMSAM3Pipeline(),
-        EarthMindPipeline(),
-        RemoteSAMSAM3V2Pipeline(),
-    ])
+    return RemoteSAMSAM3Pipeline(device=device)
 
 
 @dataclass

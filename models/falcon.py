@@ -4,88 +4,9 @@ from typing import List, Optional, Tuple
 import numpy as np
 import torch
 from PIL import Image
-from transformers import AutoModelForCausalLM, AutoProcessor, GenerationConfig
+from transformers import AutoModelForCausalLM, AutoProcessor
 
 CHECKPOINT = "./checkpoints/Falcon-Single-Instruction-Large"
-
-
-def _patch_falcon_language_model():
-    """
-    Monkey-patch to add GenerationMixin methods to FalconLanguageForConditionalGeneration
-    for compatibility with transformers 4.57.3
-    """
-    try:
-        from transformers.generation import GenerationMixin
-        import sys
-        import inspect
-        
-        # Get the custom Falcon module
-        falcon_module_name = None
-        for name in sys.modules:
-            if 'Falcon_hyphen_Single_hyphen_Instruction_hyphen_Large' in name and 'modeling_falcon' in name:
-                falcon_module_name = name
-                break
-        
-        if falcon_module_name:
-            falcon_module = sys.modules[falcon_module_name]
-            FalconLanguageForConditionalGeneration = getattr(falcon_module, 'FalconLanguageForConditionalGeneration', None)
-            
-            if FalconLanguageForConditionalGeneration:
-                # Get all GenerationMixin methods and attributes
-                for attr_name in dir(GenerationMixin):
-                    if not attr_name.startswith('__'):
-                        attr = getattr(GenerationMixin, attr_name)
-                        # Only copy methods and properties, not class attributes
-                        if callable(attr) or isinstance(attr, property):
-                            if not hasattr(FalconLanguageForConditionalGeneration, attr_name):
-                                setattr(FalconLanguageForConditionalGeneration, attr_name, attr)
-                
-                # Fix the _expand_inputs_for_generation method to handle transformers 4.57.3
-                original_expand = GenerationMixin._expand_inputs_for_generation
-                
-                def patched_expand_inputs_for_generation(self, *args, **kwargs):
-                    # Remove expand_size from kwargs if it exists to avoid duplicate argument error
-                    # In transformers 4.57.3, expand_size is a positional argument
-                    if 'expand_size' in kwargs:
-                        expand_size = kwargs.pop('expand_size')
-                        # Check if expand_size is already in positional args
-                        sig = inspect.signature(original_expand)
-                        param_names = list(sig.parameters.keys())
-                        if len(args) < len(param_names) and 'expand_size' in param_names:
-                            # Add it as positional if not already there
-                            expand_size_idx = param_names.index('expand_size')
-                            if len(args) <= expand_size_idx:
-                                args = list(args) + [None] * (expand_size_idx - len(args) + 1)
-                                args[expand_size_idx] = expand_size
-                                args = tuple(args)
-                    
-                    return original_expand(self, *args, **kwargs)
-                
-                FalconLanguageForConditionalGeneration._expand_inputs_for_generation = patched_expand_inputs_for_generation
-                
-                print("Successfully patched FalconLanguageForConditionalGeneration with GenerationMixin methods")
-    except Exception as e:
-        print(f"Warning: Could not patch Falcon model: {e}")
-        import traceback
-        traceback.print_exc()
-
-
-def _initialize_generation_config(model):
-    """
-    Initialize generation_config for the language model if it's None.
-    This fixes compatibility issues with transformers 4.57.3
-    """
-    try:
-        if hasattr(model, 'language_model'):
-            lang_model = model.language_model
-            if lang_model.generation_config is None:
-                # Create a generation config from the model's config
-                lang_model.generation_config = GenerationConfig.from_model_config(lang_model.config)
-                print("Initialized generation_config for language model")
-    except Exception as e:
-        print(f"Warning: Could not initialize generation_config: {e}")
-        import traceback
-        traceback.print_exc()
 
 
 class CoordinatesQuantizer:
@@ -120,23 +41,30 @@ class Falcon:
         self.device = (
             device if device else ("cuda" if torch.cuda.is_available() else "cpu")
         )
+        self.model_name = model_name
+        self.quantizer = CoordinatesQuantizer()
+        self._loaded = False
+
+    def load(self):
+        """Load the Falcon model and processor."""
+        if self._loaded:
+            return
+
+        print(f"Loading Falcon model from {self.model_name}...")
         self.model = AutoModelForCausalLM.from_pretrained(
-            model_name,
+            self.model_name,
             trust_remote_code=True,
             device_map=self.device,
             attn_implementation="eager",  # Disable SDPA to avoid compatibility issues
         )
         
-        # Apply monkey-patch after model is loaded
-        _patch_falcon_language_model()
-        
-        # Initialize generation_config for the language model
-        _initialize_generation_config(self.model)
-        
         self.processor = AutoProcessor.from_pretrained(
-            model_name, trust_remote_code=True, device_map=self.device
+            self.model_name,
+            trust_remote_code=True,
+            device_map=self.device,
         )
-        self.quantizer = CoordinatesQuantizer()
+        self._loaded = True
+        print(f"Falcon model loaded on {self.device}")
 
     def extract_hbb_bboxes(self, text: str) -> List:
         """
@@ -235,28 +163,9 @@ class Falcon:
         ).to(self.device)
         
         with torch.no_grad():
-            # Bypass the custom generate wrapper to avoid transformers 4.57.3 conflicts
-            input_ids = inputs["input_ids"]
-            pixel_values = inputs["pixel_values"]
-            
-            # Manually prepare inputs like the custom model does
-            inputs_embeds = self.model.get_input_embeddings()(input_ids)
-            image_features = self.model._encode_image(pixel_values)
-            inputs_embeds, attention_mask = self.model._merge_input_ids_with_image_features(
-                image_features, inputs_embeds
-            )
-            
-            # Get encoder outputs first
-            encoder_outputs = self.model.language_model.model.encoder(
-                inputs_embeds=inputs_embeds,
-                attention_mask=attention_mask,
-                return_dict=True,
-            )
-            
-            # Use encoder outputs for generation to avoid the expand_size issue
-            outputs = self.model.language_model.generate(
-                encoder_outputs=encoder_outputs,
-                attention_mask=attention_mask,
+            outputs = self.model.generate(
+                input_ids=inputs["input_ids"],
+                pixel_values=inputs["pixel_values"],
                 max_new_tokens=1024,
                 num_beams=3,
                 do_sample=False,

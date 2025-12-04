@@ -4,15 +4,14 @@ import sys
 from PIL import Image
 from tqdm import tqdm
 
-from models.qwen3_vl_8b import Qwen3VL8B
-from prompts import BOOLEAN_ANSWER_PROMPT
+from models.earthmind import EarthMind
 
 if len(sys.argv) != 4:
     print("Usage: python temp.py <annotations_file> <output_file> <images_dir>")
     sys.exit(1)
 
-qwen3vl = Qwen3VL8B(load_finetuned=True)
-qwen3vl.load()
+earthmind = EarthMind(load_finetuned=True)
+earthmind.load()
 
 
 with open(sys.argv[1], "r") as f:
@@ -25,12 +24,14 @@ def batch_generate(batch_items):
     for item in batch_items:
         qa, image_path = item
         question = qa["question"]
-        prompt = BOOLEAN_ANSWER_PROMPT.format(question=question)
+        # prompt = BOOLEAN_ANSWER_PROMPT.format(question=question)
         full_image_path = f"{sys.argv[3]}/{image_path}"
         image = Image.open(full_image_path).convert("RGB")
         images.append(image)
-        prompts.append(prompt)
-    answers = qwen3vl.generate(images, prompts)
+        prompts.append(question)
+    answers = [
+        earthmind.answer(image, prompt) for image, prompt in zip(images, prompts)
+    ]
     return answers
 
 
