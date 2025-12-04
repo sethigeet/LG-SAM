@@ -22,11 +22,12 @@ from pipelines.remotesam import RemoteSAMPipeline
 from pipelines.sam3 import SAM3Pipeline
 from pipelines.majority_voting import MajorityVotingPipeline
 from pipelines.falcon import FalconPipeline
+from pipelines.remotesam_sam3 import RemoteSAMSAM3Pipeline
 from utils.bbox import denormalize_obj_corners, greedy_obb_matching
 
 
 def get_model(device: str):
-    return FalconPipeline(device=device)
+    return RemoteSAMSAM3Pipeline(device=device)
 
 
 @dataclass
