@@ -6,9 +6,8 @@ from PIL import Image
 
 from models.remotesam import RemoteSAM
 from pipelines.base import BasePipeline
-from utils.bbox import hbb_to_corners
+from utils.bbox import compute_area_rectangle, hbb_to_corners
 from utils.image import load_image
-from utils.bbox import compute_area_rectangle
 
 
 class RemoteSAMPipeline(BasePipeline):
@@ -85,12 +84,12 @@ class RemoteSAMPipeline(BasePipeline):
         )
 
         results = []
-                
+
         for img, bboxes, scores in zip(images, bboxes_list, scores_list):
             area_idx = []
             for bbox, score in zip(bboxes, scores):
                 area_idx.append(compute_area_rectangle(bbox))
-            
+
             max_area = max(area_idx) if area_idx else 0.0
             # Take only boxes with area >= 30% of max area
             filtered_bboxes = []
@@ -99,7 +98,7 @@ class RemoteSAMPipeline(BasePipeline):
                 if area >= 0.3 * max_area:
                     filtered_bboxes.append(bbox)
                     filtered_scores.append(score)
-            
+
             image_results = []
             for bbox, score in zip(filtered_bboxes, filtered_scores):
                 image_results.append(
@@ -120,15 +119,3 @@ class RemoteSAMPipeline(BasePipeline):
             results.append(image_results)
 
         return results
-        # for idx, (bboxes, scores) in enumerate(zip(bboxes_list, scores_list)):
-        #     image_results = []
-        #     for bbox, score in zip(bboxes, scores):
-        #         image_results.append(
-        #             {
-        #                 "oriented_bbox": bbox,
-        #                 "mask": None,
-        #                 "score": score,
-        #             }
-        #         )
-        #     results.append(image_results)
-        # return results

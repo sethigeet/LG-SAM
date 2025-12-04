@@ -6,10 +6,11 @@ import torch
 from PIL import Image
 from transformers import AutoModel, AutoTokenizer
 
+import config
 from utils.image import load_image
 
-CHECKPOINT = "./checkpoints/EarthMind-4B"
-FINETUNED_CHECKPOINT = "./checkpoints/EarthMind-4B-ft"
+CHECKPOINT = config.EARTHMIND_CHECKPOINT
+FINETUNED_CHECKPOINT = config.EARTHMIND_FT_CHECKPOINT
 
 
 def _contour_to_obb(contour):
@@ -201,19 +202,20 @@ class EarthMind:
             return
 
         print("Loading EarthMind model...")
-        self.model = AutoModel.from_pretrained(
-            FINETUNED_CHECKPOINT if self.load_finetuned else CHECKPOINT,
-            torch_dtype="auto",
-            trust_remote_code=True,
-            use_flash_attn=True,
-            device_map=self.device,
-        )
-        self.model.eval()
+        with torch.cuda.device(self.device):
+            self.model = AutoModel.from_pretrained(
+                FINETUNED_CHECKPOINT if self.load_finetuned else CHECKPOINT,
+                torch_dtype="auto",
+                trust_remote_code=True,
+                use_flash_attn=True,
+                device_map=self.device,
+            )
+            self.model.eval()
 
-        self.tokenizer = AutoTokenizer.from_pretrained(
-            FINETUNED_CHECKPOINT if self.load_finetuned else CHECKPOINT,
-            trust_remote_code=True,
-        )
+            self.tokenizer = AutoTokenizer.from_pretrained(
+                FINETUNED_CHECKPOINT if self.load_finetuned else CHECKPOINT,
+                trust_remote_code=True,
+            )
         print(f"EarthMind model loaded on {self.device}")
         self._loaded = True
 
@@ -230,11 +232,12 @@ class EarthMind:
 
         pil_image = load_image(image)
         image_width, image_height = pil_image.size
-        result = self.model.predict_forward(
-            image=pil_image,
-            text=f"<image>Please segment {text_prompt}",
-            tokenizer=self.tokenizer,
-        )
+        with torch.cuda.device(self.device):
+            result = self.model.predict_forward(
+                image=pil_image,
+                text=f"<image>Please segment {text_prompt}",
+                tokenizer=self.tokenizer,
+            )
         masks = []
         if result.get("prediction_masks") and len(result["prediction_masks"]) > 0:
             for pred_mask in result["prediction_masks"]:
@@ -261,11 +264,12 @@ class EarthMind:
             self.load()
 
         pil_image = load_image(image)
-        result = self.model.predict_forward(
-            image=pil_image,
-            text=f"<image>{text_prompt}",
-            tokenizer=self.tokenizer,
-        )
+        with torch.cuda.device(self.device):
+            result = self.model.predict_forward(
+                image=pil_image,
+                text=f"<image>{text_prompt}",
+                tokenizer=self.tokenizer,
+            )
         return (
             result["prediction"]
             .replace("<|end|>", "")

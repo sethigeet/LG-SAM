@@ -9,6 +9,9 @@ from transformers import (
     LogitsProcessorList,
 )
 
+# MODEL_ID = "Qwen/Qwen3-VL-30B-A3B-Thinking"
+MODEL_ID = "./checkpoints/Qwen3-VL-30B-A3B-Thinking"
+
 
 class ThinkingBudgetLogitsProcessor(LogitsProcessor):
     def __init__(self, tokenizer, budget: int):
@@ -65,7 +68,6 @@ class Qwen3VL:
     def __init__(
         self,
         device: Optional[Union[torch.device, str]] = None,
-        model_id: str = "Qwen/Qwen3-VL-30B-A3B-Thinking",
     ):
         """
         Initialize Qwen3-VL.
@@ -83,7 +85,6 @@ class Qwen3VL:
                 else torch.device("cpu")
             )
         )
-        self.model_id = model_id
         self._loaded = False
 
     def load(self):
@@ -91,7 +92,7 @@ class Qwen3VL:
         if self._loaded:
             return
 
-        print(f"Loading {self.model_id}...")
+        print(f"Loading {MODEL_ID}...")
 
         # Try to import the specific class, otherwise use AutoModel
         try:
@@ -101,20 +102,21 @@ class Qwen3VL:
         except ImportError:
             model_class = AutoModelForCausalLM
 
-        self.model = model_class.from_pretrained(
-            self.model_id,
-            device_map=self.device,
-            trust_remote_code=True,
-            torch_dtype=torch.bfloat16,
-        )
+        with torch.cuda.device(self.device):
+            self.model = model_class.from_pretrained(
+                MODEL_ID,
+                device_map=self.device,
+                trust_remote_code=True,
+                torch_dtype=torch.bfloat16,
+            )
 
-        self.processor = AutoProcessor.from_pretrained(
-            self.model_id, trust_remote_code=True
-        )
-        self.processor.tokenizer.padding_side = "left"
+            self.processor = AutoProcessor.from_pretrained(
+                MODEL_ID, trust_remote_code=True
+            )
+            self.processor.tokenizer.padding_side = "left"
 
         self._loaded = True
-        print(f"{self.model_id} loaded on {self.device}")
+        print(f"{MODEL_ID} loaded on {self.device}")
 
     @overload
     def generate(
@@ -183,38 +185,39 @@ class Qwen3VL:
                 ]
             )
 
-        # Prepare inputs
-        inputs = self.processor.apply_chat_template(
-            batch_messages,
-            tokenize=True,
-            add_generation_prompt=True,
-            return_dict=True,
-            return_tensors="pt",
-            padding=True,
-        ).to(self.model.device)
+        with torch.cuda.device(self.device):
+            # Prepare inputs
+            inputs = self.processor.apply_chat_template(
+                batch_messages,
+                tokenize=True,
+                add_generation_prompt=True,
+                return_dict=True,
+                return_tensors="pt",
+                padding=True,
+            ).to(self.model.device)
 
-        budget_processor = ThinkingBudgetLogitsProcessor(
-            self.processor.tokenizer, budget=max_thinking_tokens
-        )
-
-        # Generate
-        with torch.inference_mode():
-            generated_ids = self.model.generate(
-                **inputs,
-                max_new_tokens=max_new_tokens + max_thinking_tokens,
-                logits_processor=LogitsProcessorList([budget_processor]),
+            budget_processor = ThinkingBudgetLogitsProcessor(
+                self.processor.tokenizer, budget=max_thinking_tokens
             )
 
-        # Decode
-        generated_ids_trimmed = [
-            out_ids[len(in_ids) :]
-            for in_ids, out_ids in zip(inputs.input_ids, generated_ids)
-        ]
-        output_texts = self.processor.batch_decode(
-            generated_ids_trimmed,
-            skip_special_tokens=True,
-            clean_up_tokenization_spaces=False,
-        )
+            # Generate
+            with torch.inference_mode():
+                generated_ids = self.model.generate(
+                    **inputs,
+                    max_new_tokens=max_new_tokens + max_thinking_tokens,
+                    logits_processor=LogitsProcessorList([budget_processor]),
+                )
+
+            # Decode
+            generated_ids_trimmed = [
+                out_ids[len(in_ids) :]
+                for in_ids, out_ids in zip(inputs.input_ids, generated_ids)
+            ]
+            output_texts = self.processor.batch_decode(
+                generated_ids_trimmed,
+                skip_special_tokens=True,
+                clean_up_tokenization_spaces=False,
+            )
 
         if is_batch or (isinstance(prompt, list) and len(prompt) > 1):
             return output_texts

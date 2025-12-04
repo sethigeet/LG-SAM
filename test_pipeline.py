@@ -16,15 +16,59 @@ import torch
 from PIL import Image
 from tqdm import tqdm
 
+from models.earthmind import EarthMind
+from models.falcon import Falcon
+from models.qwen_image_edit import QwenImageEditGenerator
+from models.qwen3_vl_8b import Qwen3VL8B
+from models.remotesam import RemoteSAM
+from models.sam3 import SAM3Segmenter
 from pipelines.base import BasePipeline
 from pipelines.earthmind import EarthMindPipeline
+from pipelines.falcon import FalconPipeline
+from pipelines.majority_voting import MajorityVotingPipeline
+from pipelines.qwen_remotesam_sam3 import QwenRemoteSAMSAM3Pipeline
 from pipelines.remotesam import RemoteSAMPipeline
+from pipelines.remotesam_sam3 import RemoteSAMSAM3Pipeline
+from pipelines.remotesam_sam3_v2 import RemoteSAMSAM3V2Pipeline
 from pipelines.sam3 import SAM3Pipeline
 from utils.bbox import denormalize_obj_corners, greedy_obb_matching
 
 
 def get_model(device: str):
-    return SAM3Pipeline(device=device)
+    # fmt: off
+    # Models
+    earthmind = EarthMind(device="cuda:1"); earthmind.load()
+    # earthmind_ft = EarthMind(load_finetuned=True); earthmind_ft.load()
+    # falcon = Falcon(); falcon.load()
+    sam3 = SAM3Segmenter(device="cuda:1"); sam3.load()
+    remotesam = RemoteSAM(device="cuda:1"); remotesam.load()
+    qwen3_vl_8b = Qwen3VL8B(device="cuda:1"); qwen3_vl_8b.load()
+    qwen_image_edit = QwenImageEditGenerator(device="cuda:0"); qwen_image_edit.load()
+
+    # Pipelines
+    earthmind_pipeline = EarthMindPipeline(); earthmind_pipeline.model = earthmind
+    # falcon_pipeline = FalconPipeline(); falcon_pipeline.model = falcon
+    sam3_pipeline = SAM3Pipeline(); sam3_pipeline.model = sam3
+    remotesam_pipeline = RemoteSAMPipeline(); remotesam_pipeline.model = remotesam
+    remotesam_sam3_pipeline = RemoteSAMSAM3Pipeline(); remotesam_sam3_pipeline.detector = remotesam; remotesam_sam3_pipeline.sam3 = sam3
+    remotesam_sam3_v2_pipeline = RemoteSAMSAM3V2Pipeline(); remotesam_sam3_v2_pipeline.qwen = qwen3_vl_8b; remotesam_sam3_v2_pipeline.detector = remotesam; remotesam_sam3_v2_pipeline.sam3 = sam3
+    qwen_remotesam_sam3_pipeline = QwenRemoteSAMSAM3Pipeline(); qwen_remotesam_sam3_pipeline.qwen_image_edit = qwen_image_edit; qwen_remotesam_sam3_pipeline.sam3 = sam3; qwen_remotesam_sam3_pipeline.remotesam = remotesam
+
+    pipeline = MajorityVotingPipeline(
+        pipelines=[
+            earthmind_pipeline,
+            # falcon_pipeline,
+            sam3_pipeline,
+            remotesam_pipeline,
+            remotesam_sam3_pipeline,
+            remotesam_sam3_v2_pipeline,
+            # qwen_remotesam_sam3_pipeline,
+        ],
+    )
+    pipeline.load_models()
+    # fmt: on
+
+    return pipeline
 
 
 @dataclass

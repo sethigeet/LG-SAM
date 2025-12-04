@@ -6,12 +6,10 @@ from typing import Dict, List, Literal, Optional, Tuple, Union, overload
 import numpy as np
 import torch
 from PIL import Image
-
 from sam3.model.sam3_image_processor import Sam3Processor
 from sam3.model_builder import build_sam3_image_model
 
-# from .mysam.model.sam3_image_processor import Sam3Processor
-# from .mysam.model_builder import build_sam3_image_model
+import config
 
 
 class SAM3Segmenter:
@@ -35,10 +33,11 @@ class SAM3Segmenter:
             return
 
         print("Loading SAM 3 model...")
-        self.model = build_sam3_image_model()
-        self.model = self.model.to(self.device)
-        self.model.eval()
-        self.processor = Sam3Processor(self.model)
+        with torch.cuda.device(self.device):
+            self.model = build_sam3_image_model(checkpoint_path=config.SAM3_CHECKPOINT)
+            self.model = self.model.to(self.device)
+            self.model.eval()
+            self.processor = Sam3Processor(self.model)
         self._loaded = True
         print(f"SAM 3 model loaded on {self.device}")
 
@@ -161,48 +160,48 @@ class SAM3Segmenter:
         elif not isinstance(image, Image.Image):
             image = Image.open(image).convert("RGB")
 
-        # Set image in processor
-        inference_state = self.processor.set_image(image)
-        inference_state = self.processor.set_text_prompt(
-            state=inference_state, prompt=text_prompt
-        )
-
-        masks = []
-        probs = []
-        scores = []
-
-        # Process each bounding box
-        for bbox in bboxes:
-            # bbox format: [x1, y1, x2, y2]
-            # Convert to format expected by SAM3: [cx, cy, w, h]
-            box = [
-                (bbox[0] + bbox[2]) / 2,
-                (bbox[1] + bbox[3]) / 2,
-                bbox[2] - bbox[0],
-                bbox[3] - bbox[1],
-            ]
-            box = [
-                box[0] / image.size[0],
-                box[1] / image.size[1],
-                box[2] / image.size[0],
-                box[3] / image.size[1],
-            ]
-
-            # Set box prompt
-            output = self.processor.add_geometric_prompt(
-                state=deepcopy(inference_state), box=box, label=True
+        with torch.cuda.device(self.device):
+            inference_state = self.processor.set_image(image)
+            inference_state = self.processor.set_text_prompt(
+                state=inference_state, prompt=text_prompt
             )
 
-            # Extract masks from output
-            for i in range(len(output["masks"])):
-                masks.append(output["masks"][i].squeeze(0).cpu().numpy())
-                probs.append(output["masks_logits"][i].squeeze(0).cpu().numpy())
-                scores.append(output["scores"][i].squeeze(0).cpu().numpy())
+            masks = []
+            probs = []
+            scores = []
 
-        if return_scores:
-            return np.array(masks), np.array(probs), np.array(scores)
+            # Process each bounding box
+            for bbox in bboxes:
+                # bbox format: [x1, y1, x2, y2]
+                # Convert to format expected by SAM3: [cx, cy, w, h]
+                box = [
+                    (bbox[0] + bbox[2]) / 2,
+                    (bbox[1] + bbox[3]) / 2,
+                    bbox[2] - bbox[0],
+                    bbox[3] - bbox[1],
+                ]
+                box = [
+                    box[0] / image.size[0],
+                    box[1] / image.size[1],
+                    box[2] / image.size[0],
+                    box[3] / image.size[1],
+                ]
 
-        return np.array(masks), np.array(probs)
+                # Set box prompt
+                output = self.processor.add_geometric_prompt(
+                    state=deepcopy(inference_state), box=box, label=True
+                )
+
+                # Extract masks from output
+                for i in range(len(output["masks"])):
+                    masks.append(output["masks"][i].squeeze(0).cpu().numpy())
+                    probs.append(output["masks_logits"][i].squeeze(0).cpu().numpy())
+                    scores.append(output["scores"][i].squeeze(0).cpu().numpy())
+
+            if return_scores:
+                return np.array(masks), np.array(probs), np.array(scores)
+
+            return np.array(masks), np.array(probs)
 
     @overload
     def segment_text_only(
@@ -248,12 +247,13 @@ class SAM3Segmenter:
         elif not isinstance(image, Image.Image):
             image = Image.open(image).convert("RGB")
 
-        inference_state = self.processor.set_image(image)
-        inference_state = self.processor.set_text_prompt(
-            state=inference_state, prompt=text_prompt
-        )
+        with torch.cuda.device(self.device):
+            inference_state = self.processor.set_image(image)
+            inference_state = self.processor.set_text_prompt(
+                state=inference_state, prompt=text_prompt
+            )
 
-        return self._process_outputs(inference_state, return_scores=return_scores)
+            return self._process_outputs(inference_state, return_scores=return_scores)
 
     @overload
     def segment_with_points(
@@ -302,13 +302,14 @@ class SAM3Segmenter:
         elif not isinstance(image, Image.Image):
             image = Image.open(image).convert("RGB")
 
-        inference_state = self.processor.set_image(image)
-        inference_state = self.processor.set_text_prompt(
-            state=inference_state, prompt=text_prompt
-        )
-        inference_state = self._add_points_prompt(
-            points=points, labels=[1] * len(points), state=inference_state
-        )
+        with torch.cuda.device(self.device):
+            inference_state = self.processor.set_image(image)
+            inference_state = self.processor.set_text_prompt(
+                state=inference_state, prompt=text_prompt
+            )
+            inference_state = self._add_points_prompt(
+                points=points, labels=[1] * len(points), state=inference_state
+            )
 
-        # Process outputs
-        return self._process_outputs(inference_state, return_scores=return_scores)
+            # Process outputs
+            return self._process_outputs(inference_state, return_scores=return_scores)

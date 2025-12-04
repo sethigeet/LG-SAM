@@ -6,6 +6,8 @@ from PIL import Image
 from torch import nn
 from transformers import BertModel, BertTokenizer
 
+import config
+
 from .backbone import MultiModalSwinTransformer
 from .mask_predictor import SimpleDecoding
 
@@ -21,8 +23,8 @@ def transform_image(image: Image.Image) -> torch.Tensor:
 
 
 DEFAULT_ARGS = {
-    "bert_tokenizer": "bert-base-uncased",
-    "ck_bert": "bert-base-uncased",
+    "bert_tokenizer": config.BERT_CHECKPOINT,
+    "ck_bert": config.BERT_CHECKPOINT,
     "device": "cuda:0",
     "fusion_drop": 0.0,
     "img_size": 896,
@@ -106,7 +108,7 @@ def embed_sentences(
     sentences: list[str], max_tokens: int = 20
 ) -> tuple[torch.Tensor, torch.Tensor]:
     # init
-    tokenizer = BertTokenizer.from_pretrained("bert-base-uncased")
+    tokenizer = BertTokenizer.from_pretrained(config.BERT_CHECKPOINT)
     inputs = []
     attentions = []
 

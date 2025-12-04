@@ -9,6 +9,8 @@ from diffusers.pipelines.qwenimage.pipeline_qwenimage_edit_plus import (
 )
 from PIL import Image
 
+import config
+
 
 class QwenImageEditGenerator:
     """Wrapper for Qwen-Image-Edit model."""
@@ -39,11 +41,12 @@ class QwenImageEditGenerator:
         print("Loading Qwen-Image-Edit model...")
 
         # Initialize pipeline with bfloat16
-        self.pipeline = QwenImageEditPlusPipeline.from_pretrained(
-            "Qwen/Qwen-Image-Edit-2509",
-            device_map="cuda",
-            torch_dtype=torch.bfloat16,
-        )
+        with torch.cuda.device(self.device):
+            self.pipeline = QwenImageEditPlusPipeline.from_pretrained(
+                config.QWEN_IMAGE_EDIT_CHECKPOINT,
+                device_map="cuda",
+                torch_dtype=torch.bfloat16,
+            )
         self.pipeline.set_progress_bar_config(disable=True)
 
         self._loaded = True

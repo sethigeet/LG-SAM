@@ -1,14 +1,13 @@
 from typing import List, Optional, Union, overload
 
 import torch
-from peft import PeftModel
 from PIL import Image
 from transformers import (
     AutoModelForCausalLM,
     AutoProcessor,
 )
 
-FINE_TUNED_CHECKPOINT_DIR = "checkpoints/qwen3vl_lora_finetune/checkpoint-167"
+import config
 
 
 class Qwen3VL8B:
@@ -17,9 +16,6 @@ class Qwen3VL8B:
     def __init__(
         self,
         device: Optional[Union[torch.device, str]] = None,
-        #model_id: str = "Qwen/Qwen3-VL-8B-Instruct",
-        model_id: str = "/home/eesel/panav.shah/.cache/huggingface/hub/models--Qwen--Qwen3-VL-8B-Instruct/snapshots/0c351dd01ed87e9c1b53cbc748cba10e6187ff3b",
-        load_finetuned: bool = False,
     ):
         """
         Initialize Qwen3-VL-8B.
@@ -37,8 +33,6 @@ class Qwen3VL8B:
                 else torch.device("cpu")
             )
         )
-        self.model_id = model_id
-        self.load_finetuned = load_finetuned
         self._loaded = False
 
     def load(self):
@@ -46,7 +40,7 @@ class Qwen3VL8B:
         if self._loaded:
             return
 
-        print(f"Loading {self.model_id}...")
+        print(f"Loading {config.QWEN3_VL_8B_CHECKPOINT}...")
 
         # Try to import the specific class, otherwise use AutoModel
         try:
@@ -56,27 +50,21 @@ class Qwen3VL8B:
         except ImportError:
             model_class = AutoModelForCausalLM
 
-        self.base_model = model_class.from_pretrained(
-            self.model_id,
-            device_map=self.device,
-            trust_remote_code=True,
-            torch_dtype=torch.bfloat16,
-        )
-
-        self.processor = AutoProcessor.from_pretrained(
-            self.model_id, trust_remote_code=True
-        )
-        self.processor.tokenizer.padding_side = "left"
-
-        if self.load_finetuned:
-            self.model = PeftModel.from_pretrained(
-                self.base_model, FINE_TUNED_CHECKPOINT_DIR
+        with torch.cuda.device(self.device):
+            self.model = model_class.from_pretrained(
+                config.QWEN3_VL_8B_CHECKPOINT,
+                device_map=self.device,
+                trust_remote_code=True,
+                torch_dtype=torch.bfloat16,
             )
-        else:
-            self.model = self.base_model
+
+            self.processor = AutoProcessor.from_pretrained(
+                config.QWEN3_VL_8B_CHECKPOINT, trust_remote_code=True
+            )
+            self.processor.tokenizer.padding_side = "left"
 
         self._loaded = True
-        print(f"{self.model_id} loaded on {self.device}")
+        print(f"{config.QWEN3_VL_8B_CHECKPOINT} loaded on {self.device}")
 
     @overload
     def generate(
@@ -142,33 +130,34 @@ class Qwen3VL8B:
                 ]
             )
 
-        # Prepare inputs
-        inputs = self.processor.apply_chat_template(
-            batch_messages,
-            tokenize=True,
-            add_generation_prompt=True,
-            return_dict=True,
-            return_tensors="pt",
-            padding=True,
-        ).to(self.model.device)
+        with torch.cuda.device(self.device):
+            # Prepare inputs
+            inputs = self.processor.apply_chat_template(
+                batch_messages,
+                tokenize=True,
+                add_generation_prompt=True,
+                return_dict=True,
+                return_tensors="pt",
+                padding=True,
+            ).to(self.model.device)
 
-        # Generate
-        with torch.inference_mode():
-            generated_ids = self.model.generate(
-                **inputs,
-                max_new_tokens=max_new_tokens,
+            # Generate
+            with torch.inference_mode():
+                generated_ids = self.model.generate(
+                    **inputs,
+                    max_new_tokens=max_new_tokens,
+                )
+
+            # Decode
+            generated_ids_trimmed = [
+                out_ids[len(in_ids) :]
+                for in_ids, out_ids in zip(inputs.input_ids, generated_ids)
+            ]
+            output_texts = self.processor.batch_decode(
+                generated_ids_trimmed,
+                skip_special_tokens=True,
+                clean_up_tokenization_spaces=False,
             )
-
-        # Decode
-        generated_ids_trimmed = [
-            out_ids[len(in_ids) :]
-            for in_ids, out_ids in zip(inputs.input_ids, generated_ids)
-        ]
-        output_texts = self.processor.batch_decode(
-            generated_ids_trimmed,
-            skip_special_tokens=True,
-            clean_up_tokenization_spaces=False,
-        )
 
         if is_batch or (isinstance(prompt, list) and len(prompt) > 1):
             return output_texts

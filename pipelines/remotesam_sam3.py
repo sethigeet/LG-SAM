@@ -4,9 +4,11 @@ import numpy as np
 import torch
 from PIL import Image
 
+from models.qwen3_vl_8b import Qwen3VL8B
 from models.remotesam import RemoteSAM
 from models.sam3 import SAM3Segmenter
 from pipelines.base import BasePipeline
+from prompts import EXTRACT_OBJECT_CLASS_PROMPT
 from utils.bbox import M2B, hbb_to_corners
 from utils.image import load_image
 
@@ -26,8 +28,17 @@ class RemoteSAMSAM3Pipeline(BasePipeline):
 
     def _initialize_models(self):
         """Initialize RemoteSAM detector and SAM 3 segmenter."""
+        self.qwen = Qwen3VL8B(device=self.device)
         self.detector = RemoteSAM(device=self.device)
         self.sam3 = SAM3Segmenter(device=self.device)
+
+    def load_models(self):
+        """Load all models."""
+        if not self._models_loaded:
+            self.qwen.load()
+            self.detector.load()
+            self.sam3.load()
+            self._models_loaded = True
 
     def process_image(
         self,
@@ -67,6 +78,14 @@ class RemoteSAMSAM3Pipeline(BasePipeline):
         # Load images as PIL Images
         pil_images = [load_image(img) for img in images]
 
+        object_classes = self.qwen.generate(
+            pil_images,
+            [
+                EXTRACT_OBJECT_CLASS_PROMPT.format(question=text_prompt)
+                for text_prompt in text_prompts
+            ],
+        )
+
         # Run batched detection
         bboxes_list, scores_list = self.detector.detect_batch(
             images=pil_images,  # type: ignore
@@ -80,11 +99,10 @@ class RemoteSAMSAM3Pipeline(BasePipeline):
             zip(pil_images, bboxes_list, scores_list)
         ):
             # For each image, segment each bbox with SAM3 and choose the best segment mask for each bbox
-            prompt = text_prompts[idx]
             image_results = []
             for bbox, score1 in zip(bboxes, scores):
                 masks, probs, scores = self.sam3.segment_with_boxes(
-                    img, [bbox], prompt, return_scores=True
+                    img, [bbox], object_classes[idx], return_scores=True
                 )
                 if len(masks) == 0:
                     continue

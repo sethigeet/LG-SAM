@@ -6,7 +6,7 @@ import torch
 from PIL import Image
 from transformers import AutoModelForCausalLM, AutoProcessor
 
-CHECKPOINT = "./checkpoints/Falcon-Single-Instruction-Large"
+import config
 
 
 class CoordinatesQuantizer:
@@ -35,13 +35,10 @@ class CoordinatesQuantizer:
 class Falcon:
     """Wrapper for Falcon model to handle visual grounding tasks."""
 
-    def __init__(
-        self, model_name: str = CHECKPOINT, device: Optional[torch.device | str] = None
-    ):
+    def __init__(self, device: Optional[torch.device | str] = None):
         self.device = (
             device if device else ("cuda" if torch.cuda.is_available() else "cpu")
         )
-        self.model_name = model_name
         self.quantizer = CoordinatesQuantizer()
         self._loaded = False
 
@@ -50,21 +47,21 @@ class Falcon:
         if self._loaded:
             return
 
-        print(f"Loading Falcon model from {self.model_name}...")
-        self.model = AutoModelForCausalLM.from_pretrained(
-            self.model_name,
-            trust_remote_code=True,
-            device_map=self.device,
-            attn_implementation="eager",  # Disable SDPA to avoid compatibility issues
-        )
-        
-        self.processor = AutoProcessor.from_pretrained(
-            self.model_name,
-            trust_remote_code=True,
-            device_map=self.device,
-        )
+        print(f"Loading Falcon model from {config.FALCON_CHECKPOINT}...")
+        with torch.cuda.device(self.device):
+            self.model = AutoModelForCausalLM.from_pretrained(
+                config.FALCON_CHECKPOINT,
+                trust_remote_code=True,
+                device_map=self.device,
+            )
+
+            self.processor = AutoProcessor.from_pretrained(
+                config.FALCON_CHECKPOINT,
+                trust_remote_code=True,
+                device_map=self.device,
+            )
         self._loaded = True
-        print(f"Falcon model loaded on {self.device}")
+        print(f"Falcon model from {config.FALCON_CHECKPOINT} loaded on {self.device}")
 
     def extract_hbb_bboxes(self, text: str) -> List:
         """
@@ -155,22 +152,23 @@ class Falcon:
             f"Detect {text_prompt}\nUse oriented bounding boxes."
             for text_prompt in text_prompts
         ]
-        inputs = self.processor(
-            text=text_prompts,
-            images=images,
-            padding=True,
-            return_tensors="pt",
-        ).to(self.device)
-        
-        with torch.no_grad():
-            outputs = self.model.generate(
-                input_ids=inputs["input_ids"],
-                pixel_values=inputs["pixel_values"],
-                max_new_tokens=1024,
-                num_beams=3,
-                do_sample=False,
-            )
-            
+        with torch.cuda.device(self.device):
+            inputs = self.processor(
+                text=text_prompts,
+                images=images,
+                padding=True,
+                return_tensors="pt",
+            ).to(self.device)
+
+            with torch.no_grad():
+                outputs = self.model.generate(
+                    input_ids=inputs["input_ids"],
+                    pixel_values=inputs["pixel_values"],
+                    max_new_tokens=1024,
+                    num_beams=3,
+                    do_sample=False,
+                )
+
         raw_outputs = self.processor.batch_decode(outputs, skip_special_tokens=False)
 
         bounding_boxes_list = []
