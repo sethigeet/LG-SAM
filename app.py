@@ -62,7 +62,8 @@ async def classify_image(
 @app.post("/caption-query/")
 async def caption_query(
     image: UploadFile = File(...),
-    device: str = Form("cuda")
+    device: str = Form("cuda"),
+    image_type: str = Form("optical")
 ):
     if not image.filename.endswith(('.png', '.jpg', '.jpeg', '.tiff')):
         raise HTTPException(status_code=400, detail="Invalid image format.")
@@ -90,7 +91,8 @@ async def caption_query(
 async def binary_query(
     image: UploadFile = File(...),
     text_prompt: str = Form(...),
-    device: str = Form("cuda")
+    device: str = Form("cuda"),
+    image_type: str = Form("optical")
 ):
     if not image.filename.endswith(('.png', '.jpg', '.jpeg', '.tiff')):
         raise HTTPException(status_code=400, detail="Invalid image format.")
@@ -118,7 +120,8 @@ async def binary_query(
 async def semantic_query(
     image: UploadFile = File(...),
     text_prompt: str = Form(...),
-    device: str = Form("cuda")
+    device: str = Form("cuda"),
+    image_type: str = Form("optical")
 ):
     if not image.filename.endswith(('.png', '.jpg', '.jpeg', '.tiff')):
         raise HTTPException(status_code=400, detail="Invalid image format.")
@@ -146,7 +149,8 @@ async def semantic_query(
 async def numeric_query(
     image: UploadFile = File(...),
     text_prompt: str = Form(...),
-    device: str = Form("cuda")
+    device: str = Form("cuda"),
+    image_type: str = Form("optical")
 ):
     if not image.filename.endswith(('.png', '.jpg', '.jpeg', '.tiff')):
         raise HTTPException(status_code=400, detail="Invalid image format.")
@@ -174,7 +178,8 @@ async def numeric_query(
 async def grounding_query(
     image: UploadFile = File(...),
     text_prompt: str = Form(...),
-    device: str = Form("cuda")
+    device: str = Form("cuda"),
+    image_type: str = Form("optical")
 ):
     if not image.filename.endswith(('.png', '.jpg', '.jpeg', '.tiff')):
         raise HTTPException(status_code=400, detail="Invalid image format.")
@@ -228,6 +233,19 @@ async def predict_image(
     finally:
         if temp_path.exists():
             temp_path.unlink()
+
+@app.post("/prompt-classifier/")
+async def prompt_classifier(
+    text_prompt: str = Form(...),
+    device: str = Form("cuda")
+):
+    try:
+        classification = pipeline1.classify_prompt(text_prompt=text_prompt)
+        return JSONResponse(content={"identified_type": classification})
+    
+    except Exception as e:
+        print(f"Error classifying prompt: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 if __name__ == "__main__":
     uvicorn.run(
