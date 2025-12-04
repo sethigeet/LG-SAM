@@ -8,8 +8,8 @@ from transformers import AutoModel, AutoTokenizer
 
 from utils.image import load_image
 
-FINETUNED_CHECKPOINT = "../checkpoints/earthmind_4b_rsvqa_finetune_hf"
-CHECKPOINT = "../checkpoints/earthmind_4b"
+CHECKPOINT = "./checkpoints/EarthMind-4B"
+FINETUNED_CHECKPOINT = "./checkpoints/EarthMind-4B-ft"
 
 
 def _contour_to_obb(contour):

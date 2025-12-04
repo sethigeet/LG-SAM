@@ -44,7 +44,7 @@ class FalconPipeline(BasePipeline):
         images: List[Union[str | Image.Image, np.ndarray]],
         text_prompts: List[str],
         **kwargs,
-    ) -> List[dict]:
+    ) -> List[List[dict]]:
         """
         Process a batch of images and text prompts to generate segmentation masks.
 
