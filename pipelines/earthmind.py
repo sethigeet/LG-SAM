@@ -6,6 +6,7 @@ from PIL import Image
 
 from models.earthmind import EarthMind
 from pipelines.base import BasePipeline
+from utils.bbox import hbb_to_corners
 from utils.image import load_image
 
 
@@ -50,7 +51,7 @@ class EarthMindPipeline(BasePipeline):
             print("Warning: No objects detected!")
             return [
                 {
-                    "oriented_bbox": bboxes,
+                    "oriented_bbox": hbb_to_corners([0, 0, image.width, image.height]),
                     "mask": None,
                     "score": 0.0,
                 }

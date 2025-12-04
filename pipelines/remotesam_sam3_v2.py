@@ -42,6 +42,18 @@ class RemoteSAMSAM3V2Pipeline(BasePipeline):
             self.sam3.load()
             self._models_loaded = True
 
+    def process_image(
+        self,
+        image: Union[str, Image.Image, np.ndarray],
+        text_prompt: str,
+        **kwargs,
+    ) -> List[dict]:
+        return self.process_batch(
+            images=[image],
+            text_prompts=[text_prompt],
+            **kwargs,
+        )[0]
+
     def process_batch(
         self,
         images: List[Union[str, Image.Image, np.ndarray]],
