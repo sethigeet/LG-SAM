@@ -141,11 +141,15 @@ class Falcon:
             for text_prompt in text_prompts
         ]
         inputs = self.processor(
-            text=text_prompts, images=images, return_tensors="pt"
+            text=text_prompts,
+            images=images,
+            padding=True,
+            return_tensors="pt",
         ).to(self.device)
         with torch.no_grad():
             outputs = self.model.generate(
-                **inputs,
+                input_ids=inputs["input_ids"],
+                pixel_values=inputs["pixel_values"],
                 max_new_tokens=1024,
                 num_beams=3,
                 do_sample=False,
