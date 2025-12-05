@@ -3,19 +3,18 @@
 from PIL import Image
 
 from models.earthmind import EarthMind
-from models.falcon import Falcon
 from models.qwen3_vl_8b import Qwen3VL8B
 from models.qwen_image_edit import QwenImageEditGenerator
 from models.remotesam import RemoteSAM
 from models.sam3 import SAM3Segmenter
 from pipelines.earthmind import EarthMindPipeline
-from pipelines.falcon import FalconPipeline
 from pipelines.majority_voting import MajorityVotingPipeline
 from pipelines.qwen_remotesam_sam3 import QwenRemoteSAMSAM3Pipeline
 from pipelines.remotesam import RemoteSAMPipeline
 from pipelines.remotesam_sam3 import RemoteSAMSAM3Pipeline
 from pipelines.remotesam_sam3_v2 import RemoteSAMSAM3V2Pipeline
 from pipelines.sam3 import SAM3Pipeline
+from prompts import EXTRACT_GROUNDING_INFO_PROMPT
 
 # fmt: off
 # Models
@@ -88,7 +87,9 @@ def answer_text_question(image: Image.Image, question: str) -> str:
 
 
 def generate_bboxes(image: Image.Image, question: str) -> list[list[float]]:
-    # NOTE: Don't add <image> tag here, it is automatically added by `remotesam.generate`
+    updated_question = qwen3_vl_8b.generate_text_only(
+        EXTRACT_GROUNDING_INFO_PROMPT.format(question=question)
+    )
     w, h = image.size
     return [
         [
@@ -101,7 +102,7 @@ def generate_bboxes(image: Image.Image, question: str) -> list[list[float]]:
             bbox["oriented_bbox"][6] / w,
             bbox["oriented_bbox"][7] / h,
         ]
-        for bbox in pipeline.process_image(image, question)
+        for bbox in pipeline.process_image(image, updated_question)
     ]
 
 

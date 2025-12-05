@@ -162,3 +162,85 @@ class Qwen3VL8B:
         if is_batch or (isinstance(prompt, list) and len(prompt) > 1):
             return output_texts
         return output_texts[0]
+
+    @overload
+    def generate_text_only(
+        self,
+        prompt: str,
+        max_new_tokens: int = 256,
+    ) -> str: ...
+    @overload
+    def generate_text_only(
+        self,
+        prompt: List[str],
+        max_new_tokens: int = 256,
+    ) -> List[str]: ...
+
+    def generate_text_only(
+        self,
+        prompt: Union[str, List[str]],
+        max_new_tokens: int = 256,
+    ) -> Union[str, List[str]]:
+        """
+        Generate text based on prompt using Qwen3-VL.
+
+        Args:
+            prompt: Text prompt or list of prompts
+            max_new_tokens: Maximum number of new tokens to generate
+
+        Returns:
+            Generated text(s)
+        """
+        if not self._loaded:
+            self.load()
+
+        # Handle batch
+        is_batch = isinstance(prompt, list)
+        prompts = prompt if isinstance(prompt, list) else [prompt]
+
+        # Prepare batch messages
+        batch_messages = []
+        for prompt in prompts:
+            batch_messages.append(
+                [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": prompt},
+                        ],
+                    }
+                ]
+            )
+
+        with torch.cuda.device(self.device):
+            # Prepare inputs
+            inputs = self.processor.apply_chat_template(
+                batch_messages,
+                tokenize=True,
+                add_generation_prompt=True,
+                return_dict=True,
+                return_tensors="pt",
+                padding=True,
+            ).to(self.model.device)
+
+            # Generate
+            with torch.inference_mode():
+                generated_ids = self.model.generate(
+                    **inputs,
+                    max_new_tokens=max_new_tokens,
+                )
+
+            # Decode
+            generated_ids_trimmed = [
+                out_ids[len(in_ids) :]
+                for in_ids, out_ids in zip(inputs.input_ids, generated_ids)
+            ]
+            output_texts = self.processor.batch_decode(
+                generated_ids_trimmed,
+                skip_special_tokens=True,
+                clean_up_tokenization_spaces=False,
+            )
+
+        if is_batch or (isinstance(prompt, list) and len(prompt) > 1):
+            return output_texts
+        return output_texts[0]

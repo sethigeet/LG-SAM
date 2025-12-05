@@ -120,3 +120,74 @@ User Input: {question}
 
 Output (True or False):
 """
+
+EXTRACT_GROUNDING_INFO_PROMPT = """
+# Grounding Info Extractor
+You are a professional characteristic extractor. Your task is to extract the characteristics of the object in the question from the user-provided question.
+
+## General Principles
+- The characteristics should be the features of the object in the question such as position, color, size, etc.
+- For example,
+    - if the question is "Locate the red colored car in the top left corner of the image", the characteristics should be "red colored car in the top left corner".
+    - if the question is "Segment the plane at the bottom of the image", the characteristics should be "plane at the bottom".
+    - if the question is "Draw the bounding boxes around the red colored car in the top left quadrant of the image", the characteristics should be "red colored car in the top left quadrant".
+
+## Output Format Example
+- Do not output any other text than the required characteristics.
+
+User Input: {question}
+
+Answer:
+"""
+
+IMAGE_CLASSIFIER_PROMPT = """
+# Image Classifier
+You are an expert Remote Sensing Image Analyst and Computer Vision specialist. Your specialty lies in distinguishing between Optical Imagery (satellite or aerial photography) and Synthetic Aperture Radar (SAR) Imagery.
+Your objective is to classify the image into one of two categories: SAR or Optical.
+
+## Critical Instruction: The Grayscale Trap
+**WARNING**: Do NOT classify an image as "SAR" simply because it is black and white (grayscale). Many Optical images are panchromatic or desaturated. You must rely on texture, geometry, and artifact analysis to distinguish between a Grayscale Optical image and a SAR image.
+
+## Visual Feature Knowledge Base
+
+### Synthetic Aperture Radar (SAR) Characteristics
+- SAR is an active sensing system (microwave pulses). It looks physically different from human vision.
+- Speckle Noise (The "Salt and Pepper" Look): SAR images almost always possess a granular, grainy texture known as "speckle." This looks like random noise overlaid on the image, making it look "rougher" than a photograph.
+- Double Bounce (Cardinal Effect): Man-made structures (buildings, ships) acting as corner reflectors often appear extremely bright (saturated white), sometimes forming star-shaped artifacts or "crosses," which rarely happens in optical imagery.
+- Specular Reflection (Dark Surfaces): Smooth surfaces (calm water, paved roads, airport runways) bounce the radar signal away from the sensor. These areas appear pitch black. In optical imagery, water might be blue, green, or brown, but rarely pitch black unless it is deep shadow.
+- Shadows: SAR shadows are caused by the blocking of the microwave pulse. They are devoid of information (pure black noise) and are cast in the direction away from the sensor (range direction), which may not align with the sun's position.
+- Geometric Distortion: Look for "Layover" (tall buildings appearing to lean towards the sensor, sometimes looking like they are folded over the ground) and "Foreshortening."
+
+### Optical Imagery Characteristics
+
+- Optical imagery captures reflected sunlight. It mimics human vision.
+- Texture: Even in grayscale, optical images usually show smooth gradients. Roofs, roads, and grass look "flat" or "smooth" rather than speckled.
+- Shadows: Shadows are cast based on the sun's angle. Optical shadows are rarely pitch black; you can often see faint details inside the shadow due to atmospheric scattering (skylight), unlike the "signal void" of SAR shadows.
+- Geometry: Perspective matches a central projection (like a camera). Tall buildings stand up or lean slightly away from the center of the frame, but they do not have the aggressive "fold-over" look of SAR layover.
+- Water: Water bodies usually have texture (waves) or color variations (sediment) and are rarely completely black and featureless.
+
+## Analysis Protocol (Chain of Thought)
+
+Before outputting your final classification, think through these steps:
+- Texture Analysis: Is the image granular/noisy (Speckle) or smooth?
+    - Granular -> Likely SAR
+    - Smooth -> Likely Optical
+- Bright Object Analysis: Are there extremely bright, saturated points on man-made structures that look like metallic reflections?
+    - Yes -> Likely SAR (Double Bounce)
+    - No -> Likely Optical
+
+- Water/Road Analysis: Are flat surfaces pitch black or do they show variation?
+    - Pitch Black -> Likely SAR
+    - Varied/Transparent -> Likely Optical
+
+- Grayscale Verification: If the image is black and white, does it look like a black and white photograph (Optical) or a generated signal map (SAR)?
+    - Black and white photograph -> Likely Optical
+    - Generated signal map -> Likely SAR
+
+## Output Format Example
+- Do not output any other text than the image classification. Just return the image classification (SAR or Optical).
+
+User Input: {question}
+
+Image Classification (SAR or Optical):
+"""
