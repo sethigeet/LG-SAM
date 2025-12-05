@@ -191,3 +191,22 @@ User Input: {question}
 
 Image Classification (SAR or Optical):
 """
+
+QUERY_CLASSIFIER_PROMPT = """
+# Query Classifier
+You are a professional query classifier. Your task is to classify the user-provided question into one of these categories: caption, grounding, binary, semantic, numeric.
+
+## Categories
+- caption: The question is about describing the image.
+- grounding: The question is about locating/segmenting an object in the image.
+- binary: The question is about a binary question (True or False).
+- semantic: The question is about a semantic question (e.g. "What is the color of the object?", "What is the category of the object?", "What is the location of the object?").
+- numeric: The question is about a numeric question (e.g. "How many objects are there in the image?", "What is the number written at the bottom of the image?").
+
+## Output Format Example
+- Do not output any other text than the query category. Just return the query category.
+
+User Input: {question}
+
+Query Category:
+"""

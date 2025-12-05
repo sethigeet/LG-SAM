@@ -3,20 +3,18 @@
 from PIL import Image
 
 from models.earthmind import EarthMind
-from models.falcon import Falcon
 from models.qwen3_vl_8b import Qwen3VL8B
 from models.qwen_image_edit import QwenImageEditGenerator
 from models.remotesam import RemoteSAM
 from models.sam3 import SAM3Segmenter
 from pipelines.earthmind import EarthMindPipeline
-from pipelines.falcon import FalconPipeline
 from pipelines.majority_voting import MajorityVotingPipeline
 from pipelines.qwen_remotesam_sam3 import QwenRemoteSAMSAM3Pipeline
 from pipelines.remotesam import RemoteSAMPipeline
 from pipelines.remotesam_sam3 import RemoteSAMSAM3Pipeline
 from pipelines.remotesam_sam3_v2 import RemoteSAMSAM3V2Pipeline
 from pipelines.sam3 import SAM3Pipeline
-from prompts import EXTRACT_GROUNDING_INFO_PROMPT
+from prompts import EXTRACT_GROUNDING_INFO_PROMPT, QUERY_CLASSIFIER_PROMPT
 
 # fmt: off
 # Models
@@ -109,8 +107,8 @@ def generate_bboxes(image: Image.Image, question: str) -> list[list[float]]:
 
 
 def classify_prompt(image: Image.Image, prompt: str) -> int:
-    modified_prompt = f"Classify the following prompt into one of these categories: caption, grounding, binary, semantic, numeric. Prompt: {prompt}"
-    response = qwen3_vl_8b.generate(image, modified_prompt)
+    modified_prompt = QUERY_CLASSIFIER_PROMPT.format(question=prompt)
+    response = qwen3_vl_8b.generate_text_only(modified_prompt)
     if "caption" in response.lower():
         return 0
     elif "grounding" in response.lower():
@@ -123,11 +121,3 @@ def classify_prompt(image: Image.Image, prompt: str) -> int:
         return 4
     else:
         return 0
-
-if __name__ == "__main__":
-    ## let us test the classify_prompt function
-    test_image = Image.open("1.jpeg")
-    test_prompt = "How many buildings are there in the image?"
-    prompt_type = classify_prompt(test_image, test_prompt)
-    print(f"Prompt type: {prompt_type}")
-    
