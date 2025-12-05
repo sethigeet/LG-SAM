@@ -1,12 +1,12 @@
 import os
 
-prod_var = os.environ.get("PYTHON_ENV", "dev")
+prod_var = os.environ.get("PYTHON_ENV", "dev").lower()
 is_production = "prod" in prod_var
 
 if is_production:
     # Local checkpoints for production
     EARTHMIND_CHECKPOINT = "./checkpoints/EarthMind-4B"
-    EARTHMIND_FT_CHECKPOINT = "./checkpoints/EarthMind-4B-FT"
+    EARTHMIND_FT_CHECKPOINT = "./checkpoints/EarthMind-4B-ft"
     FALCON_CHECKPOINT = "./checkpoints/Falcon-Single-Instruction-Large"
     QWEN3_VL_8B_CHECKPOINT = "./checkpoints/Qwen3-VL-8B-Instruct"
     QWEN_IMAGE_EDIT_CHECKPOINT = "./checkpoints/Qwen-Image-Edit-2509"
