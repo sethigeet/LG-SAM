@@ -3,11 +3,13 @@
 from PIL import Image
 
 from models.earthmind import EarthMind
+from models.falcon import Falcon
 from models.qwen3_vl_8b import Qwen3VL8B
 from models.qwen_image_edit import QwenImageEditGenerator
 from models.remotesam import RemoteSAM
 from models.sam3 import SAM3Segmenter
 from pipelines.earthmind import EarthMindPipeline
+from pipelines.falcon import FalconPipeline
 from pipelines.majority_voting import MajorityVotingPipeline
 from pipelines.qwen_remotesam_sam3 import QwenRemoteSAMSAM3Pipeline
 from pipelines.remotesam import RemoteSAMPipeline
@@ -106,19 +108,26 @@ def generate_bboxes(image: Image.Image, question: str) -> list[list[float]]:
     ]
 
 
-# def classify_prompt(image: Image.Image, prompt: str) -> int:
-#     ## have to check which type of prompt it is out of these 5 types caption (0), grounding (1), binary (2), semantic (3), numeric (4) using qwen3 vl 8b model
-#     modified_prompt = f"Classify the following prompt into one of these categories: caption, grounding, binary, semantic, numeric. Prompt: {prompt}"
-#     response = qwen3_vl_8b.answer(image, modified_prompt)
-#     if "caption" in response.lower():
-#         return 0
-#     elif "grounding" in response.lower():
-#         return 1
-#     elif "binary" in response.lower():
-#         return 2
-#     elif "semantic" in response.lower():
-#         return 3
-#     elif "numeric" in response.lower():
-#         return 4
-#     else:
-#         return 0
+def classify_prompt(image: Image.Image, prompt: str) -> int:
+    modified_prompt = f"Classify the following prompt into one of these categories: caption, grounding, binary, semantic, numeric. Prompt: {prompt}"
+    response = qwen3_vl_8b.generate(image, modified_prompt)
+    if "caption" in response.lower():
+        return 0
+    elif "grounding" in response.lower():
+        return 1
+    elif "binary" in response.lower():
+        return 2
+    elif "semantic" in response.lower():
+        return 3
+    elif "numeric" in response.lower():
+        return 4
+    else:
+        return 0
+
+if __name__ == "__main__":
+    ## let us test the classify_prompt function
+    test_image = Image.open("1.jpeg")
+    test_prompt = "How many buildings are there in the image?"
+    prompt_type = classify_prompt(test_image, test_prompt)
+    print(f"Prompt type: {prompt_type}")
+    
