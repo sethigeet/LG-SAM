@@ -70,9 +70,12 @@ def answer_boolean_question(image: Image.Image, question: str) -> bool:
         return False
 
 
-def answer_numerical_question(image: Image.Image, question: str) -> int:
+def answer_numerical_question(image: Image.Image, question: str, resolution) -> int:
     # NOTE: Don't add <image> tag here, it is automatically added by `earthmind.answer`
-    answer = earthmind_ft.answer(image, f"Numeric question: {question}")
+    answer = earthmind_ft.answer(
+        image,
+        f"Numeric question: {question}. The image resolution is {resolution}m/pixel.",
+    )
     answer = answer.strip().split("\n")[-1].strip()
     if answer.isnumeric():
         return int(answer)
