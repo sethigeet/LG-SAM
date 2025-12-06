@@ -50,7 +50,7 @@ def get_model(device: str):
     # falcon_pipeline = FalconPipeline(); falcon_pipeline.model = falcon
     sam3_pipeline = SAM3Pipeline(); sam3_pipeline.model = sam3
     remotesam_pipeline = RemoteSAMPipeline(); remotesam_pipeline.model = remotesam
-    remotesam_sam3_pipeline = RemoteSAMSAM3Pipeline(); remotesam_sam3_pipeline.detector = remotesam; remotesam_sam3_pipeline.sam3 = sam3
+    remotesam_sam3_pipeline = RemoteSAMSAM3Pipeline(); remotesam_sam3_pipeline.qwen = qwen3_vl_8b; remotesam_sam3_pipeline.detector = remotesam; remotesam_sam3_pipeline.sam3 = sam3
     remotesam_sam3_v2_pipeline = RemoteSAMSAM3V2Pipeline(); remotesam_sam3_v2_pipeline.qwen = qwen3_vl_8b; remotesam_sam3_v2_pipeline.detector = remotesam; remotesam_sam3_v2_pipeline.sam3 = sam3
     qwen_remotesam_sam3_pipeline = QwenRemoteSAMSAM3Pipeline(); qwen_remotesam_sam3_pipeline.qwen_image_edit = qwen_image_edit; qwen_remotesam_sam3_pipeline.sam3 = sam3; qwen_remotesam_sam3_pipeline.remotesam = remotesam
 

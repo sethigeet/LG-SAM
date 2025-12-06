@@ -31,7 +31,7 @@ earthmind_pipeline = EarthMindPipeline(); earthmind_pipeline.model = earthmind
 # falcon_pipeline = FalconPipeline(); falcon_pipeline.model = falcon
 sam3_pipeline = SAM3Pipeline(); sam3_pipeline.model = sam3
 remotesam_pipeline = RemoteSAMPipeline(); remotesam_pipeline.model = remotesam
-remotesam_sam3_pipeline = RemoteSAMSAM3Pipeline(); remotesam_sam3_pipeline.detector = remotesam; remotesam_sam3_pipeline.sam3 = sam3
+remotesam_sam3_pipeline = RemoteSAMSAM3Pipeline(); remotesam_sam3_pipeline.qwen = qwen3_vl_8b; remotesam_sam3_pipeline.detector = remotesam; remotesam_sam3_pipeline.sam3 = sam3
 remotesam_sam3_v2_pipeline = RemoteSAMSAM3V2Pipeline(); remotesam_sam3_v2_pipeline.qwen = qwen3_vl_8b; remotesam_sam3_v2_pipeline.detector = remotesam; remotesam_sam3_v2_pipeline.sam3 = sam3
 qwen_remotesam_sam3_pipeline = QwenRemoteSAMSAM3Pipeline(); qwen_remotesam_sam3_pipeline.qwen_image_edit = qwen_image_edit; qwen_remotesam_sam3_pipeline.sam3 = sam3; qwen_remotesam_sam3_pipeline.remotesam = remotesam
 
@@ -72,10 +72,7 @@ def answer_boolean_question(image: Image.Image, question: str) -> bool:
 
 def answer_numerical_question(image: Image.Image, question: str, resolution) -> int:
     # NOTE: Don't add <image> tag here, it is automatically added by `earthmind.answer`
-    answer = earthmind_ft.answer(
-        image,
-        f"Numeric question: {question}. The image resolution is {resolution}m/pixel.",
-    )
+    answer = earthmind_ft.answer(image, f"Numeric question: {question}")
     answer = answer.strip().split("\n")[-1].strip()
     if answer.isnumeric():
         return int(answer)

@@ -15,11 +15,11 @@ if is_production:
     BERT_CHECKPOINT = "./checkpoints/bert-base-uncased"
 else:
     # Hugging Face checkpoints for development
-    EARTHMIND_CHECKPOINT = "sy1998/EarthMind-4B"
-    EARTHMIND_FT_CHECKPOINT = "./checkpoints/EarthMind-4B-FT"
+    EARTHMIND_CHECKPOINT = "./checkpoints/EarthMind-4B"
+    EARTHMIND_FT_CHECKPOINT = "./checkpoints/EarthMind-4B-ft"
     FALCON_CHECKPOINT = "./checkpoints/Falcon-Single-Instruction-Large"
     QWEN3_VL_8B_CHECKPOINT = "Qwen/Qwen3-VL-8B-Instruct"
     QWEN_IMAGE_EDIT_CHECKPOINT = "Qwen/Qwen-Image-Edit-2509"
     REMOTE_SAM_CHECKPOINT = "./checkpoints/RemoteSAMv1.pth"
-    SAM3_CHECKPOINT = "facebook/sam3"
+    SAM3_CHECKPOINT = None
     BERT_CHECKPOINT = "bert-base-uncased"
