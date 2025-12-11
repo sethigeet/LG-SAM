@@ -86,12 +86,11 @@ class RemoteSAMSAM3V2Pipeline(BasePipeline):
         # Load images as PIL Images
         pil_images = [load_image(img) for img in images]
 
-        object_classes = self.qwen.generate(
-            pil_images,
+        object_classes = self.qwen.generate_text_only(
             [
                 EXTRACT_OBJECT_CLASS_PROMPT.format(question=text_prompt)
                 for text_prompt in text_prompts
-            ],
+            ]
         )
 
         results = []
