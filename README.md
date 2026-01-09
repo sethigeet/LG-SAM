@@ -1,4 +1,4 @@
-# ISRO ML 2025 - Advanced AI/ML Pipeline for Remote Sensing Images Analysis
+# Language Guided SAM - Advanced AI/ML Pipeline for Remote Sensing Images Analysis
 
 ## 🌟 Key Features
 
@@ -12,7 +12,7 @@
 ## 🏗️ Architecture Overview
 
 ```
-ISRO-ML-2025/
+LG-SAM/
 ├── models/           # Model wrappers and implementations
 ├── pipelines/        # Task-specific pipeline combinations
 ├── vqa/              # Visual Question Answering modules
@@ -25,11 +25,6 @@ ISRO-ML-2025/
 The framework follows a modular architecture where individual AI models are wrapped in standardized interfaces and combined into sophisticated pipelines for complex computer vision tasks.
 
 ## 🚀 Installation
-
-### Prerequisites
-
-- Python 3.10+
-- 4x A100 GPUs
 
 ### Automated Setup
 
